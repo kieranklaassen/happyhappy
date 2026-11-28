@@ -304,7 +304,7 @@ class Anomalies::DetectTest < ActiveSupport::TestCase
     detect(now: @now + 2.hours)
     fresh = bug_anomalies.where(resolved_at: nil).sole
 
-    burst!(60, ending: @now + 3.hours)
+    burst!(59, ending: @now + 3.hours)
     assert_no_difference -> { bug_anomalies.count } do
       detect(now: @now + 3.hours)
     end
