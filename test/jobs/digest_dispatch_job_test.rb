@@ -84,7 +84,6 @@ class DigestDispatchJobTest < ActiveJob::TestCase
 
   test "a product another dispatcher claims mid-run gets no second digest" do
     travel_to Time.zone.local(2030, 1, 15, 18, 0)
-    # The other dispatcher claims the remaining product while this one enqueues the first.
     rival = lambda do |*|
       (Product.where(slug: %w[cora spiral]) - DailyDigest.all.map(&:product)).each do |product|
         DailyDigest.create!(product: product, date: Date.new(2030, 1, 15))
