@@ -47,6 +47,34 @@ class ItemLabelsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "Relevance set to not relevant.", flash[:notice]
   end
 
+  test "setting the category, sentiment, and relevance read back in the notice" do
+    item = items(:not_relevant_slack)
+
+    patch item_labels_path(item), params: { label: "category", value: categories(:billing).id }
+    assert_equal "Category set to billing.", flash[:notice]
+
+    patch item_labels_path(item), params: { label: "sentiment", value: "praise" }
+    assert_equal "Sentiment set to praise.", flash[:notice]
+
+    patch item_labels_path(item), params: { label: "relevant", value: "true" }
+    assert_equal "Relevance set to relevant.", flash[:notice]
+
+    item.reload
+    assert_equal [ categories(:billing), "praise", true ], [ item.category, item.sentiment, item.relevant ]
+  end
+
+  test "clearing the category and sentiment read back as none" do
+    item = items(:angry_slack)
+
+    patch item_labels_path(item), params: { label: "category", value: "" }
+    assert_equal "Category set to none.", flash[:notice]
+
+    patch item_labels_path(item), params: { label: "sentiment", value: "" }
+    assert_equal "Sentiment set to none.", flash[:notice]
+
+    assert_equal [ nil, nil ], item.reload.values_at(:category_id, :sentiment)
+  end
+
   test "an invalid correction redirects back with an alert and changes nothing" do
     item = items(:angry_slack)
 
