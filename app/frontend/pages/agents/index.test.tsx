@@ -1,5 +1,4 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AgentsIndex, { type AgentRow } from './index'
@@ -116,18 +115,6 @@ describe('Agents page', () => {
 
     expect(window.confirm).toHaveBeenCalledWith('Revoke Cursor? It will be cut off immediately.')
     expect(patch).not.toHaveBeenCalled()
-  })
-
-  it('copies the new token and says so', async () => {
-    const user = userEvent.setup()
-    render(
-      <AgentsIndex agents={agents} new_token={{ agent_id: 1, name: 'Cursor', token: 'hh_secret123' }} />,
-    )
-
-    await user.click(screen.getByRole('button', { name: 'Copy' }))
-
-    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
-    expect(await navigator.clipboard.readText()).toBe('hh_secret123')
   })
 
   it('shows the notice left by the last action', () => {

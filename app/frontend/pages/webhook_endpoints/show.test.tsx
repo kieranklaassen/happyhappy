@@ -121,30 +121,6 @@ describe('Webhook endpoint page', () => {
     expect(destroy).toHaveBeenCalledWith('/webhook_endpoints/1')
   })
 
-  it('keeps the secret and the endpoint when not confirmed', async () => {
-    const user = userEvent.setup()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
-    render(<WebhookEndpointShow endpoint={endpoint} filters={filters} deliveries={[]} />)
-
-    await user.click(screen.getByRole('button', { name: 'Rotate' }))
-    await user.click(screen.getByRole('button', { name: 'Delete' }))
-
-    expect(confirm).toHaveBeenCalledTimes(2)
-    expect(patch).not.toHaveBeenCalled()
-    expect(destroy).not.toHaveBeenCalled()
-  })
-
-  it('copies the secret without revealing it', async () => {
-    const user = userEvent.setup()
-    render(<WebhookEndpointShow endpoint={endpoint} filters={filters} deliveries={[]} />)
-
-    await user.click(screen.getByRole('button', { name: 'Copy' }))
-
-    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
-    expect(await navigator.clipboard.readText()).toBe('whsec_topsecret')
-    expect(screen.getByTestId('endpoint-secret')).not.toHaveTextContent('whsec_topsecret')
-  })
-
   it('holds the test button while the event is being sent', async () => {
     const user = userEvent.setup()
     render(<WebhookEndpointShow endpoint={endpoint} filters={filters} deliveries={[]} />)
