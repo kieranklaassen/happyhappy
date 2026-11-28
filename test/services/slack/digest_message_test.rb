@@ -89,6 +89,17 @@ class Slack::DigestMessageTest < ActiveSupport::TestCase
     assert_includes message.to_h[:blocks].to_json, "Quiet day: no new feedback about Sparkle."
   end
 
+  test "a quiet day still says what agents handled" do
+    day = Date.current - 10
+    items(:needs_review_x).events.create!(kind: :reported, actor: agents(:cursor),
+      data: { summary: "Done", status: "handled" }, created_at: day.in_time_zone.noon)
+
+    rendered = Slack::DigestMessage.new(products(:sparkle), day).to_h[:blocks].to_json
+
+    assert_includes rendered, "Quiet day: no new feedback about Sparkle."
+    assert_includes rendered, "Agents handled 1 item: Cursor 1"
+  end
+
   test "the day boundary follows the app time zone" do
     Time.use_zone("America/Los_Angeles") do
       add_item(sentiment: "praise", occurred_at: Time.utc(2030, 1, 10, 3), handle: "late_night_fan")

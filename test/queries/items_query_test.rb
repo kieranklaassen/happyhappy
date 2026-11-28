@@ -71,6 +71,10 @@ class ItemsQueryTest < ActiveSupport::TestCase
       results(since: 26.hours.ago.iso8601, until: 20.hours.ago.iso8601)
   end
 
+  test "time bounds accept times as well as ISO 8601 text" do
+    assert_equal [ items(:praise_discord) ], results(since: 26.hours.ago, until: 20.hours.ago)
+  end
+
   test "filters by needs review and overdue" do
     items(:claimed_intercom).update!(overdue: true)
 
@@ -103,7 +107,7 @@ class ItemsQueryTest < ActiveSupport::TestCase
   end
 
   test "invalid values raise InvalidFilter naming the filter" do
-    { sentiment: "furious", status: "open", range: "1y", relevance: "some", since: "yesterday",
+    { sentiment: "furious", status: "open", range: "1y", relevance: "some", since: "yesterday", source: "7x",
       needs_review: "maybe" }.each do |filter, value|
       error = assert_raises(ItemsQuery::InvalidFilter) { ItemsQuery.new(filter => value) }
       assert_equal filter, error.filter

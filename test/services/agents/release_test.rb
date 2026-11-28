@@ -52,6 +52,20 @@ class Agents::ReleaseTest < ActiveSupport::TestCase
     assert Agents::Release.call(item: @item, actor: @cursor).item.status_new?
   end
 
+  test "a release that loses the race to the holder's report is refused and keeps the report" do
+    report = -> { Agents::Report.call(agent: @cursor, item: Item.find(@item.id), summary: "Refunded", status: "handled") }
+    @item.define_singleton_method(:reload) do |*options|
+      super(*options).tap { report.call }
+    end
+
+    result = Agents::Release.call(item: @item, actor: users(:one))
+
+    assert_equal :not_holder, result.error
+    assert @item.status_handled?
+    assert_equal "reported", @item.events.last.kind
+    assert_empty @item.events.where(kind: "reassigned")
+  end
+
   test "releasing an unclaimed item is refused" do
     assert_equal :not_holder, Agents::Release.call(item: items(:angry_slack), actor: users(:one)).error
   end

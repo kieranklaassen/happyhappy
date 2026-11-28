@@ -157,7 +157,28 @@ class SearchRakeTest < ActiveSupport::TestCase
     assert_includes err, "search:demo only runs in development"
   end
 
+  test "search:demo adds its items on top of mood:demo, completes them, and indexes them" do
+    Rake::Task["mood:demo"].reenable
+
+    out, = in_development { capture_io { Rake::Task["search:demo"].invoke } }
+
+    assert_equal "billing", Item.find_by!(thread_key: "search-demo-rae@example.com").category.name
+    assert_equal "act_now", Item.find_by!(source_kind: "slack", thread_key: "demo-mx_rage").actionability_band
+    thesis = Item.find_by!(thread_key: "search-demo-phd_pat")
+    assert_includes FeedSearch::TextIndex.matching(Item.where(id: thesis.id), %w[advisor]), thesis
+    assert_includes out, "#{SearchDemo::ITEMS.size} search demo items added; #{Item.count} items indexed."
+    assert_empty Truffler.config.client.calls
+  end
+
   private
+
+  def in_development
+    original = Rails.env
+    Rails.env = "development"
+    yield
+  ensure
+    Rails.env = original
+  end
 
   def stub_singleton(target, method_name, replacement)
     own_method = target.singleton_class.method_defined?(method_name, false)

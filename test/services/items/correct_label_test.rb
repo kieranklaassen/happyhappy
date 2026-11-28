@@ -41,6 +41,24 @@ class Items::CorrectLabelTest < ActiveSupport::TestCase
       "from_id" => products(:sparkle).id, "to_id" => nil }, @item.events.last.data)
   end
 
+  test "giving an item with no product one records that there was none before" do
+    @item.update!(product: nil)
+
+    Items::CorrectLabel.call(item: @item, label: "product", value: products(:cora).id.to_s, actor: @user)
+
+    assert_equal products(:cora), @item.reload.product
+    assert_equal({ "label" => "product", "from" => nil, "to" => "Cora",
+      "from_id" => nil, "to_id" => products(:cora).id }, @item.events.last.data)
+  end
+
+  test "a blank sentiment clears it" do
+    Items::CorrectLabel.call(item: @item, label: "sentiment", value: " ", actor: @user)
+
+    assert_nil @item.reload.sentiment
+    assert @item.sentiment_human_set
+    assert_equal [ "neutral", nil ], @item.events.last.data.values_at("from", "to")
+  end
+
   test "corrects category, sentiment, and relevance" do
     Items::CorrectLabel.call(item: @item, label: "category", value: categories(:bug).id.to_s, actor: @user)
     Items::CorrectLabel.call(item: @item, label: "sentiment", value: "praise", actor: @user)
