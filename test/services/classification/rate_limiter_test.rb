@@ -18,6 +18,19 @@ class Classification::RateLimiterTest < ActiveSupport::TestCase
     assert_empty @sleeps
   end
 
+  test "counts calls against the current wall-clock second, so separate processes share one budget" do
+    keys = []
+    cache = Object.new
+    cache.define_singleton_method(:increment) { |key, *| keys << key; 1 }
+
+    before = Time.now.to_i
+    Classification::RateLimiter.new(@fake, cache: cache).call(@message)
+    after = Time.now.to_i
+
+    assert_includes before..after, keys.sole.delete_prefix("typesafe/requests/").to_i
+    assert_equal [ @message ], @fake.calls
+  end
+
   test "makes the call over budget wait for the next second" do
     limiter = limiter(per_minute: 120)
 
