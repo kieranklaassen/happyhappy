@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { type ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ItemShow, { type ItemShowProps } from './show'
 
 const patch = vi.fn()
@@ -93,6 +93,7 @@ describe('Item page', () => {
     patch.mockClear()
     page.props.flash = {}
   })
+  afterEach(() => vi.unstubAllGlobals())
 
   it('shows messages, badges, and the timeline in order with actor names', () => {
     render(<ItemShow {...props()} />)
@@ -170,5 +171,103 @@ describe('Item page', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('Product set to Cora.')
     expect(screen.getByRole('alert')).toHaveTextContent('Lex is retired')
+  })
+
+  it('shows the email of an author who has one', () => {
+    const emailed = props()
+    emailed.item.author_email = 'dee@example.com'
+    render(<ItemShow {...emailed} />)
+
+    expect(screen.getByText(/X · X mentions · dee@example\.com/)).toBeInTheDocument()
+  })
+
+  it('says when an author is unknown or a message is not classified yet', () => {
+    const fresh = props()
+    fresh.messages = [{ ...fresh.messages[0], author: null, sentiment: null, anger_probability: null, classified: false }]
+    render(<ItemShow {...fresh} />)
+
+    const message = screen.getByText('Trying out that new file organizer.').closest('li')
+    expect(message).toHaveTextContent('Unknown author')
+    expect(message).toHaveTextContent('Not classified yet')
+    expect(message).not.toHaveTextContent('Anger')
+  })
+
+  it('says when no messages are stored', () => {
+    render(<ItemShow {...props()} messages={[]} />)
+
+    expect(screen.getByText('No messages stored for this item.')).toBeInTheDocument()
+  })
+
+  it('reveals more of a long thread as its end scrolls near', () => {
+    let scrollNear = () => {}
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+          scrollNear = () => callback([{ isIntersecting: true }])
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const long = props()
+    long.messages = Array.from({ length: 41 }, (_, index) => ({ ...long.messages[0], id: index + 1, body: `Message ${index + 1}` }))
+    render(<ItemShow {...long} events={[]} />)
+
+    expect(screen.getByText('Message 40')).toBeInTheDocument()
+    expect(screen.queryByText('Message 41')).not.toBeInTheDocument()
+
+    act(() => scrollNear())
+    expect(screen.getByText('Message 41')).toBeInTheDocument()
+  })
+
+  it('shows and preselects missing labels, and saves the one picked', () => {
+    const unlabeled = props()
+    unlabeled.item.labels = {
+      product: { value: null, probability: null, human_set: false },
+      category: { value: null, probability: null, human_set: false },
+      sentiment: { value: null, probability: null, human_set: false },
+      relevant: { value: false, probability: 0.9, human_set: false },
+    }
+    render(<ItemShow {...unlabeled} />)
+
+    expect(screen.getByLabelText('Correct product')).toHaveDisplayValue('No product')
+    expect(screen.getByLabelText('Correct category')).toHaveDisplayValue('No category')
+    expect(screen.getByLabelText('Correct sentiment')).toHaveDisplayValue('Unclassified')
+    expect(screen.getByLabelText('Correct relevance')).toHaveDisplayValue('Not relevant')
+    for (const text of ['No product', 'No category', 'Unclassified', 'Not relevant']) {
+      expect(screen.getByText(text, { selector: 'p' })).toBeInTheDocument()
+    }
+    expect(screen.queryByText('Low confidence')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Correct sentiment'), { target: { value: 'praise' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save sentiment' }))
+    expect(patch).toHaveBeenCalledWith('/items/7/labels', { label: 'sentiment', value: 'praise' }, expect.any(Object))
+  })
+
+  it('marks a retired product and retired choices', () => {
+    const retired = props()
+    const lex = { id: 5, name: 'Lex', slug: 'lex', retired: true }
+    retired.item.labels.product.value = lex
+    retired.options.products = [lex]
+    retired.options.categories = [{ id: 6, name: 'other', retired: true }]
+    render(<ItemShow {...retired} />)
+
+    expect(screen.getByRole('link', { name: 'Lex (retired)' })).toHaveAttribute('href', '/products/lex/overview')
+    expect(screen.getByRole('option', { name: 'Lex (retired)' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'other (retired)' })).toBeInTheDocument()
+  })
+
+  it('cannot save a correction twice while it is being sent', () => {
+    render(<ItemShow {...props()} />)
+    const save = screen.getByRole('button', { name: 'Save product' })
+    fireEvent.click(save)
+    const visit = patch.mock.lastCall![2] as { onStart: () => void; onFinish: () => void }
+
+    act(() => visit.onStart())
+    expect(save).toBeDisabled()
+
+    act(() => visit.onFinish())
+    expect(save).toBeEnabled()
   })
 })

@@ -89,4 +89,21 @@ describe('SmartResults', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Press Enter to run it again')
     expect(screen.queryByText('Charged twice for Cora')).not.toBeInTheDocument()
   })
+
+  it.each([
+    ['pending', 'Starting…'],
+    ['paused', 'Paused: the Jev rate limit is spent for now; it resumes on its own'],
+  ] as const)('a %s run says so and keeps the matches found so far', (status, text) => {
+    render(<SmartResults smart={smart({ status })} />)
+
+    expect(screen.getByRole('status')).toHaveTextContent(text)
+    expect(within(screen.getByRole('region', { name: 'Strong matches' })).getByText('Charged twice for Cora')).toBeInTheDocument()
+  })
+
+  it('a cancelled run shows no buckets and offers to run it again', () => {
+    render(<SmartResults smart={smart({ status: 'cancelled' })} />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('Press Enter to run it again')
+    expect(screen.queryByText('Charged twice for Cora')).not.toBeInTheDocument()
+  })
 })

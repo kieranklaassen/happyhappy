@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -118,5 +118,49 @@ describe('Webhook endpoint page', () => {
 
     expect(patch).toHaveBeenCalledWith('/webhook_endpoints/1/rotate_secret')
     expect(destroy).toHaveBeenCalledWith('/webhook_endpoints/1')
+  })
+
+  it('keeps the secret and the endpoint when not confirmed', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(<WebhookEndpointShow endpoint={endpoint} filters={filters} deliveries={[]} />)
+
+    await user.click(screen.getByRole('button', { name: 'Rotate' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+
+    expect(patch).not.toHaveBeenCalled()
+    expect(destroy).not.toHaveBeenCalled()
+  })
+
+  it('copies the secret without revealing it', async () => {
+    const user = userEvent.setup()
+    render(<WebhookEndpointShow endpoint={endpoint} filters={filters} deliveries={[]} />)
+
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
+
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    expect(await navigator.clipboard.readText()).toBe('whsec_topsecret')
+    expect(screen.getByTestId('endpoint-secret')).not.toHaveTextContent('whsec_topsecret')
+  })
+
+  it('holds the test button while the event is being sent', async () => {
+    const user = userEvent.setup()
+    render(<WebhookEndpointShow endpoint={endpoint} filters={filters} deliveries={[]} />)
+    await user.click(screen.getByRole('button', { name: 'Send test event' }))
+    const visit = post.mock.lastCall![2] as { onStart: () => void; onFinish: () => void }
+
+    act(() => visit.onStart())
+    expect(screen.getByRole('button', { name: 'Sending…' })).toBeDisabled()
+
+    act(() => visit.onFinish())
+    expect(screen.getByRole('button', { name: 'Send test event' })).toBeEnabled()
+  })
+
+  it('marks an inactive endpoint', () => {
+    const { rerender } = render(<WebhookEndpointShow endpoint={endpoint} filters={filters} deliveries={[]} />)
+    expect(screen.queryByText('Inactive')).not.toBeInTheDocument()
+
+    rerender(<WebhookEndpointShow endpoint={{ ...endpoint, active: false }} filters={filters} deliveries={[]} />)
+    expect(screen.getByText('Inactive')).toBeInTheDocument()
   })
 })

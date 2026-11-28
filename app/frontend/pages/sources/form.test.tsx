@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ReactNode, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,12 +6,12 @@ import SourceForm from './form'
 
 const submissions: { method: string; url: string; payload: unknown }[] = []
 
-const routerCalls: { url: string; options: unknown }[] = []
+const routerCalls: { url: string; options: { onSuccess: () => void } }[] = []
 
 vi.mock('@inertiajs/react', () => ({
   Head: () => null,
   router: {
-    patch: (url: string, _data: unknown, options: unknown) => routerCalls.push({ url, options }),
+    patch: (url: string, _data: unknown, options: { onSuccess: () => void }) => routerCalls.push({ url, options }),
   },
   usePage: () => ({ url: '/sources/new', props: { flash: {} } }),
   Link: ({ href, children, ...rest }: { href: string; children: ReactNode }) => (
@@ -42,6 +42,8 @@ const products = [
   { id: 2, name: 'Spiral' },
 ]
 const blank = { id: null, kind: null, name: null, selector: null, default_product_id: null, monthly_limit: null }
+const customSource = { id: 9, kind: 'custom' as const, name: 'Cora app', selector: 'tok', default_product_id: 1, monthly_limit: null }
+const webhook = { url: 'https://happyhappy.test/webhooks/custom/tok', signing_secret: 'hhsec_abc' }
 
 describe('Source form', () => {
   beforeEach(() => {
@@ -135,10 +137,10 @@ describe('Source form', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
     render(
       <SourceForm
-        source={{ id: 9, kind: 'custom', name: 'Cora app', selector: 'tok', default_product_id: 1, monthly_limit: null }}
+        source={customSource}
         kinds={[...kinds]}
         products={products}
-        webhook={{ url: 'https://happyhappy.test/webhooks/custom/tok', signing_secret: 'hhsec_abc' }}
+        webhook={webhook}
       />,
     )
 
@@ -154,5 +156,29 @@ describe('Source form', () => {
     await user.click(screen.getByRole('button', { name: 'Rotate secret' }))
     expect(routerCalls.map((call) => call.url)).toEqual(['/sources/9/rotate_secret'])
     confirm.mockRestore()
+  })
+
+  it('shows the new secret once it is rotated', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(true)
+    render(<SourceForm source={customSource} kinds={[...kinds]} products={products} webhook={webhook} />)
+
+    await user.click(screen.getByRole('button', { name: 'Rotate secret' }))
+    expect(screen.getByLabelText('Signing secret')).toHaveAttribute('type', 'password')
+
+    act(() => routerCalls[0].options.onSuccess())
+    expect(screen.getByLabelText('Signing secret')).toHaveAttribute('type', 'text')
+    expect(screen.getByRole('button', { name: 'Hide' })).toBeInTheDocument()
+    confirm.mockRestore()
+  })
+
+  it.each(['Webhook URL', 'Signing secret'])('selects the whole %s on focus, ready to copy', (label) => {
+    render(<SourceForm source={customSource} kinds={[...kinds]} products={products} webhook={webhook} />)
+    const input = screen.getByLabelText<HTMLInputElement>(label)
+
+    act(() => input.focus())
+
+    expect(input.selectionStart).toBe(0)
+    expect(input.selectionEnd).toBe(input.value.length)
   })
 })
