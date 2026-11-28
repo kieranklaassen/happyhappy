@@ -86,4 +86,16 @@ describe('IncidentShow', () => {
     expect(resolution).toHaveTextContent('IMAP sync fixed')
     expect(screen.queryByRole('button', { name: 'Resolve incident' })).not.toBeInTheDocument()
   })
+
+  it('counts a single driving item in the singular', () => {
+    render(<IncidentShow incident={incident({ item_ids: [7] })} />)
+
+    expect(screen.getByRole('checkbox', { name: /\(1 item behind this incident\)/ })).toBeInTheDocument()
+  })
+
+  it('credits someone when the resolver is unknown', () => {
+    render(<IncidentShow incident={incident({ status: 'resolved', resolved_at: '2026-09-30T14:00:00Z' })} />)
+
+    expect(screen.getByRole('region', { name: 'Resolution' })).toHaveTextContent('Resolved by someone on')
+  })
 })

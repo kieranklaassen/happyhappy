@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { anomaly, goodNews } from '../../test/anomaly-fixture'
@@ -17,9 +17,16 @@ vi.mock('@inertiajs/react', () => ({
   router: { reload: vi.fn() },
 }))
 
+let socket: { connected: () => void; disconnected: () => void }
+
 vi.mock('@rails/actioncable', () => ({
   createConsumer: () => ({
-    subscriptions: { create: () => ({ unsubscribe: vi.fn() }) },
+    subscriptions: {
+      create: (_channel: string, handlers: typeof socket) => {
+        socket = handlers
+        return { unsubscribe: vi.fn() }
+      },
+    },
     disconnect: vi.fn(),
   }),
 }))
@@ -97,12 +104,46 @@ describe('Home mood dashboard', () => {
     expect(screen.getByRole('heading', { name: 'The meadow is empty' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'See the last 7 days' })).toHaveAttribute('href', '/?range=7d')
   })
+
+  it('an empty week says nobody wrote, with no mood bar and nowhere further back to look', () => {
+    const none = { beaming: 0, content: 0, relieved: 0, meh: 0, grumpy: 0, furious: 0, pending: 0 }
+    const today = { ...props.today, range: '7d', mood: null, people: 0, counts: none, smiling: 0, grumpy: 0 }
+    render(<Home {...props} scene={[]} today={today} filters={{ range: '7d', product: null }} />)
+
+    expect(screen.getByText('Nobody has written in the last 7 days.')).toBeInTheDocument()
+    expect(screen.getByText(/No customer has written in the last 7 days/)).toBeInTheDocument()
+    expect(screen.queryByText(/^\d+ furious$/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'See the last 7 days' })).not.toBeInTheDocument()
+  })
+
+  it('lists people with no known product as "Not sure"', () => {
+    render(<Home {...props} scene={[{ ...props.scene[0], product: null }]} />)
+
+    expect(screen.getByRole('heading', { level: 2, name: 'Not sure which product' })).toBeInTheDocument()
+    const row = screen.getByRole('link', { name: 'Ana Customer', hidden: true }).closest('tr')!
+    expect(within(row).getByText('Not sure')).toBeInTheDocument()
+  })
+
+  it('says whether the page is live or refreshing on a timer', () => {
+    render(<Home {...props} />)
+    expect(screen.getByText(/Refreshing every 30 seconds · updated/)).toBeInTheDocument()
+
+    act(() => socket.connected())
+    expect(screen.getByText(/Live · updated/)).toBeInTheDocument()
+
+    act(() => socket.disconnected())
+    expect(screen.getByText(/Refreshing every 30 seconds/)).toBeInTheDocument()
+  })
 })
 
 describe('headline', () => {
   it('has a line for every overall mood', () => {
-    expect(headline('furious')).toBe('Stormy. Grab an umbrella.')
+    expect(headline('beaming')).toBe('Everyone is over the moon.')
+    expect(headline('content')).toBe('Mostly sunny out there.')
     expect(headline('relieved')).toBe('The clouds are clearing.')
+    expect(headline('meh')).toBe('A bit of a shrug today.')
+    expect(headline('grumpy')).toBe('Grumbly out there.')
+    expect(headline('furious')).toBe('Stormy. Grab an umbrella.')
     expect(headline(null)).toBe('Quiet so far.')
   })
 

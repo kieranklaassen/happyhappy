@@ -257,4 +257,38 @@ describe('FeedSearch', () => {
 
     expect(post).toHaveBeenCalledWith('/items/search', expect.objectContaining({ q: 'angry Cora billing this week' }), expect.anything())
   })
+
+  it('invites a Smart search when no keyword matched', () => {
+    render(<FeedSearch search={search({ invite_row: { query: 'angry Cora billing', reason: 'empty' } })} filterQuery={{}} />)
+
+    expect(screen.getByRole('button', { name: /^No keyword matches\. Press Enter/ })).toBeInTheDocument()
+  })
+
+  it('Enter in a blank box starts nothing', () => {
+    render(<FeedSearch search={null} filterQuery={{}} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '   ' } })
+    fireEvent.submit(screen.getByRole('search'))
+
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('Enter has nothing to cancel once the keystroke search has finished', () => {
+    const cancel = vi.fn()
+    get.mockImplementation(
+      (_url: string, _data: unknown, options: { onCancelToken?: (token: { cancel: () => void }) => void; onFinish?: () => void }) => {
+        options.onCancelToken?.({ cancel })
+        options.onFinish?.()
+      },
+    )
+    render(<FeedSearch search={null} filterQuery={{}} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'needs action' } })
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS))
+    expect(get).toHaveBeenCalledTimes(1)
+    fireEvent.submit(screen.getByRole('search'))
+
+    expect(cancel).not.toHaveBeenCalled()
+    expect(post).toHaveBeenCalledTimes(1)
+  })
 })

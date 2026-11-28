@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+import { formatDateTime } from '../../lib/format'
 import SourcesIndex, { type SourceRow, sourceHealth } from './index'
 
 vi.mock('@inertiajs/react', () => ({
@@ -43,6 +44,7 @@ describe('Sources index', () => {
             default_product_name: null,
             last_message_at: null,
             last_error: 'Slack: channel_not_found',
+            last_error_at: '2026-09-24T13:00:00Z',
           }),
         ]}
       />,
@@ -56,7 +58,7 @@ describe('Sources index', () => {
     const broken = within(screen.getByRole('listitem', { name: 'Old Lex channel' }))
     expect(broken.getByText('Error')).toBeInTheDocument()
     expect(broken.getByText(/Default product: none · Last message: Never/)).toBeInTheDocument()
-    expect(broken.getByText(/Latest error: Slack: channel_not_found/)).toBeInTheDocument()
+    expect(broken.getByText(`Latest error: Slack: channel_not_found (${formatDateTime('2026-09-24T13:00:00Z')})`)).toBeInTheDocument()
     expect(broken.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/sources/2/edit')
   })
 
@@ -77,6 +79,12 @@ describe('Sources index', () => {
     const paused = within(screen.getByRole('listitem', { name: 'X search for Spiral' }))
     expect(paused.getByText('Paused for budget')).toBeInTheDocument()
     expect(paused.getByText('$10.00 of $10.00 this month')).toBeInTheDocument()
+  })
+
+  it('shows X spend with no limit set', () => {
+    render(<SourcesIndex sources={[row({ id: 3, kind: 'x', name: 'X mentions', month_spend: 12.5 })]} />)
+
+    expect(screen.getByText('$12.50 spent this month, no limit set')).toBeInTheDocument()
   })
 
   it('does not show spend for non-X sources', () => {
