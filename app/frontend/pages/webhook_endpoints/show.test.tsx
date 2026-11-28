@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DeliveryRow } from '../../lib/webhooks'
 import WebhookEndpointShow from './show'
 
@@ -77,6 +77,7 @@ describe('Webhook endpoint page', () => {
     patch.mockClear()
     destroy.mockClear()
   })
+  afterEach(() => vi.restoreAllMocks())
 
   it('lists recent deliveries with their result and last error', () => {
     render(<WebhookEndpointShow endpoint={endpoint} filters={filters} deliveries={deliveries} />)
@@ -122,12 +123,13 @@ describe('Webhook endpoint page', () => {
 
   it('keeps the secret and the endpoint when not confirmed', async () => {
     const user = userEvent.setup()
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     render(<WebhookEndpointShow endpoint={endpoint} filters={filters} deliveries={[]} />)
 
     await user.click(screen.getByRole('button', { name: 'Rotate' }))
     await user.click(screen.getByRole('button', { name: 'Delete' }))
 
+    expect(confirm).toHaveBeenCalledTimes(2)
     expect(patch).not.toHaveBeenCalled()
     expect(destroy).not.toHaveBeenCalled()
   })

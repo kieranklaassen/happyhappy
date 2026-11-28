@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AgentsIndex, { type AgentRow } from './index'
 
 const post = vi.fn()
@@ -50,6 +50,7 @@ describe('Agents page', () => {
     form.errors = {}
     delete flash.notice
   })
+  afterEach(() => vi.restoreAllMocks())
 
   it('lists agents with their status and offers revoke only for active ones', () => {
     render(<AgentsIndex agents={agents} new_token={null} />)

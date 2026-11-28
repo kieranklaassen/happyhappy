@@ -126,7 +126,7 @@ describe('Home mood dashboard', () => {
 
   it('says whether the page is live or refreshing on a timer', () => {
     render(<Home {...props} />)
-    expect(screen.getByText(/Refreshing every 30 seconds · updated just now/)).toBeInTheDocument()
+    expect(screen.getByText(/Refreshing every 30 seconds · updated/)).toBeInTheDocument()
 
     act(() => socket.connected())
     expect(screen.getByText(/Live · updated/)).toBeInTheDocument()

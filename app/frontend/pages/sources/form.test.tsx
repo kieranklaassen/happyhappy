@@ -135,14 +135,7 @@ describe('Source form', () => {
   it('shows the webhook URL, reveals the secret, and rotates it after confirmation', async () => {
     const user = userEvent.setup()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
-    render(
-      <SourceForm
-        source={customSource}
-        kinds={[...kinds]}
-        products={products}
-        webhook={webhook}
-      />,
-    )
+    render(<SourceForm source={customSource} kinds={[...kinds]} products={products} webhook={webhook} />)
 
     expect(screen.getByLabelText('Webhook URL')).toHaveValue('https://happyhappy.test/webhooks/custom/tok')
     const secret = screen.getByLabelText('Signing secret')

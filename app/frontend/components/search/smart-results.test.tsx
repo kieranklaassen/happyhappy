@@ -83,8 +83,8 @@ describe('SmartResults', () => {
     expect(screen.queryByText(/Unlikely/)).not.toBeInTheDocument()
   })
 
-  it('an ended run shows no buckets and offers to run it again', () => {
-    render(<SmartResults smart={smart({ status: 'expired' })} />)
+  it.each(['cancelled', 'expired'] as const)('a run that is %s shows no buckets and offers to run it again', (status) => {
+    render(<SmartResults smart={smart({ status })} />)
 
     expect(screen.getByRole('status')).toHaveTextContent('Press Enter to run it again')
     expect(screen.queryByText('Charged twice for Cora')).not.toBeInTheDocument()
@@ -98,12 +98,5 @@ describe('SmartResults', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent(text)
     expect(within(screen.getByRole('region', { name: 'Strong matches' })).getByText('Charged twice for Cora')).toBeInTheDocument()
-  })
-
-  it('a cancelled run shows no buckets and offers to run it again', () => {
-    render(<SmartResults smart={smart({ status: 'cancelled' })} />)
-
-    expect(screen.getByRole('status')).toHaveTextContent('Press Enter to run it again')
-    expect(screen.queryByText('Charged twice for Cora')).not.toBeInTheDocument()
   })
 })
