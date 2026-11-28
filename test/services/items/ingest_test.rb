@@ -260,6 +260,45 @@ class Items::IngestTest < ActiveSupport::TestCase
     assert rerun.duplicate?
   end
 
+  test "a delivery that loses the race to the unique index takes the winner's message as its duplicate" do
+    lookups = 0
+    winner = nil
+    deliver_winner = -> { winner = ingest(source: Source.find(@source.id), external_id: "m-1", thread_key: "t-1") }
+    @source.define_singleton_method(:messages) do
+      lookups += 1
+      deliver_winner.call if lookups == 2
+      super()
+    end
+    @source.define_singleton_method(:record_message_received!) do
+      raise ActiveRecord::RecordNotUnique, "source_id, external_id" if lookups == 1
+
+      super()
+    end
+
+    loser = nil
+    assert_difference [ -> { Item.count }, -> { Message.count }, -> { ItemEvent.count } ], 1 do
+      loser = ingest(external_id: "m-1", thread_key: "t-1")
+    end
+
+    assert loser.duplicate?
+    assert_equal [ winner.item, winner.message ], [ loser.item, loser.message ]
+    assert_enqueued_jobs 1, only: ClassifyMessageJob
+  end
+
+  test "a second unique violation is raised and stores nothing" do
+    attempts = 0
+    @source.define_singleton_method(:record_message_received!) do
+      attempts += 1
+      raise ActiveRecord::RecordNotUnique, "source_id, external_id"
+    end
+
+    assert_no_difference [ -> { Item.count }, -> { Message.count }, -> { ItemEvent.count } ] do
+      assert_raises(ActiveRecord::RecordNotUnique) { ingest(external_id: "m-1", thread_key: "t-1") }
+    end
+    assert_equal 2, attempts
+    assert_no_enqueued_jobs
+  end
+
   private
 
   def ingest(source: @source, backfill: false, **attributes)

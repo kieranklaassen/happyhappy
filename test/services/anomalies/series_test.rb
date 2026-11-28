@@ -119,4 +119,32 @@ class Anomalies::SeriesTest < ActiveSupport::TestCase
 
     assert_equal 2, line("volume").points.last.value
   end
+
+  test "a message's own answer sets its mood, and an answer that is no sentiment falls back to the item's" do
+    customer_message!(at: @last + 1.minute, sentiment: "praise", anger: 0.0, author: "ana",
+      classification_answers: FakeClassifier.answers(sentiment: "complaint", anger: 0.0))
+    customer_message!(at: @last + 2.minutes, sentiment: "complaint", anger: 0.0, author: "bo",
+      classification_answers: FakeClassifier.answers(sentiment: "praise", sentiment_probability: 0.5, anger: 0.0))
+    customer_message!(at: @last + 3.minutes, sentiment: "praise", anger: 0.0, author: "cy",
+      classification_answers: FakeClassifier.answers(sentiment: "unheard_of", sentiment_probability: 0.5, anger: 0.0))
+
+    shares = %w[grumpy content beaming].index_with { |mood| line("mood_share", dimension: mood).points.last.value }
+    shares.each_value { |share| assert_in_delta 1.0 / 3, share }
+    assert_in_delta 1.0 / 3, line("complaint_share").points.last.value
+  end
+
+  test "customers without a handle count once by email, then by name within a source kind, then per item" do
+    identify = ->(minute, source: sources(:slack_community), **author) do
+      customer_message!(at: @last + minute.minutes, source: source).item.update!(author_handle: nil, **author)
+    end
+    identify.(1, author_email: "Ana@example.com", author_name: "Ana")
+    identify.(2, author_email: " ana@example.com", author_name: "Ana C", source: sources(:intercom_inbox))
+    identify.(3, author_name: "Bo Billing")
+    identify.(4, author_name: " bo billing ")
+    identify.(5, author_name: "Bo Billing", source: sources(:intercom_inbox))
+    identify.(6)
+    identify.(7)
+
+    assert_equal 5, line("mood_share", dimension: "meh").points.last.count
+  end
 end
