@@ -95,6 +95,7 @@ class Slack::IncidentMessageTest < ActiveSupport::TestCase
 
     spiked = render[:blocks].filter_map { |block| block.dig(:text, :text) }.find { |text| text.start_with?("*What spiked*") }
 
+    assert_not_includes spiked, "Message volume"
     assert_equal 6, spiked.scan("• ").size
     assert_equal "…and 1 more", spiked.lines.last
   end

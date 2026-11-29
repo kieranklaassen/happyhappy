@@ -166,6 +166,8 @@ class SearchRakeTest < ActiveSupport::TestCase
     assert_equal "act_now", Item.find_by!(source_kind: "slack", thread_key: "demo-mx_rage").actionability_band
     thesis = Item.find_by!(thread_key: "search-demo-phd_pat")
     assert_includes FeedSearch::TextIndex.matching(Item.where(id: thesis.id), %w[advisor]), thesis
+    indexed_by_rebuild = items(:claimed_intercom)
+    assert_includes FeedSearch::TextIndex.matching(Item.where(id: indexed_by_rebuild.id), %w[charged]), indexed_by_rebuild
     assert_includes out, "#{SearchDemo::ITEMS.size} search demo items added; #{Item.count} items indexed."
     assert_empty Truffler.config.client.calls
   end
