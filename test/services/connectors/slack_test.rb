@@ -91,6 +91,17 @@ class Connectors::SlackTest < ActiveSupport::TestCase
     assert_requested @permalink, times: 2
   end
 
+  test "a user without a profile is named by their real name" do
+    user = { id: "U0CUSTOMER", name: "mara.writes", real_name: "Mara Lindqvist" }
+    stub_request(:post, "#{SlackEventsHelper::API}/users.info")
+      .to_return(body: { ok: true, user: user }.to_json, headers: { "Content-Type" => "application/json" })
+
+    item = @connector.ingest(slack_payload("message_event")).item
+
+    assert_equal [ "mara.writes", "Mara Lindqvist", nil ], [ item.author_handle, item.author_name, item.author_email ]
+    assert_equal 1, item.messages.count
+  end
+
   test "a failed users.info lookup still ingests and records the source error" do
     stub_slack_error("users.info", "missing_scope")
 

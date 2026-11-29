@@ -43,4 +43,10 @@ class MessageTest < ActiveSupport::TestCase
     assert_equal email, Message.quotable([ email ])
     assert_nil Message.quotable([])
   end
+
+  test "a raw payload that is not an object falls back to the item's author" do
+    message = Message.new(item: items(:angry_slack), raw_payload: [ "unexpected" ])
+
+    assert_equal "Ana Customer", message.author_label
+  end
 end

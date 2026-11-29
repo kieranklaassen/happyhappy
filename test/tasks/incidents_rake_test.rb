@@ -2,6 +2,8 @@ require "test_helper"
 require "rake"
 
 class IncidentsRakeTest < ActiveSupport::TestCase
+  include AnomalyHelper
+
   setup do
     Rails.application.load_tasks unless Rake::Task.task_defined?("incidents:preview")
     Rake::Task["incidents:preview"].reenable
@@ -105,5 +107,62 @@ class IncidentsRakeTest < ActiveSupport::TestCase
     end
 
     assert_includes err, "incidents:preview only runs in development"
+  end
+
+  test "incidents:preview writes the latest incident's ping, open and resolved, without changing the incident" do
+    incident = Incident.for_anomaly!(create_anomaly!(metric: "volume", dimension: nil))
+    incident.update!(status: :resolved, resolved_at: 1.hour.ago, resolved_by_name: "Sam Every")
+
+    html, out = run_preview
+
+    assert_match(/\AWrote .*incident_slack_preview\.html\n\z/, out)
+    assert_equal 3, html.scan('<section class="variant">').size
+    assert_includes html, "Cora incident"
+    IncidentPreview::PREVIEW_MENTIONS.each { |id| assert_includes html, id }
+    assert_includes html, 'title="action incident_resolve"'
+    assert_includes html, "/incidents/#{incident.id}#resolve"
+    assert_includes html, "Rolled back the IMAP sync change"
+
+    incident.reload
+    assert incident.resolved?
+    assert_equal "Sam Every", incident.resolved_by_name
+    assert_empty incident.product.alert_mention_ids
+  end
+
+  test "incidents:preview says how to get an incident when there is none" do
+    Incident.destroy_all
+
+    _, err = capture_io do
+      assert_raises(SystemExit) { in_development { Rake::Task["incidents:preview"].invoke } }
+    end
+
+    assert_includes err, "No incidents yet. Run bin/rails mood:demo first."
+  end
+
+  private
+
+  # Writes under a temporary root, so a preview a developer made stays as it is.
+  def run_preview
+    Dir.mktmpdir do |dir|
+      FileUtils.mkdir_p(File.join(dir, "tmp"))
+      out, = in_development { with_root(Pathname(dir)) { capture_io { Rake::Task["incidents:preview"].invoke } } }
+      [ File.read(File.join(dir, "tmp/incident_slack_preview.html")), out ]
+    end
+  end
+
+  def with_root(root)
+    original = Rails.method(:root)
+    Rails.define_singleton_method(:root) { root }
+    yield
+  ensure
+    Rails.define_singleton_method(:root, original)
+  end
+
+  def in_development
+    original = Rails.env
+    Rails.env = "development"
+    yield
+  ensure
+    Rails.env = original
   end
 end

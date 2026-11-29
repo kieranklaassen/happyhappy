@@ -221,6 +221,41 @@ class Connectors::IntercomTest < ActiveSupport::TestCase
     end
   end
 
+  test "a conversation state happyhappy does not track leaves the item alone" do
+    item = Connectors::Intercom.call(intercom_created).item
+
+    assert_no_difference -> { ItemEvent.count } do
+      Connectors::Intercom.call(admin_state_change("archived", topic: "conversation.admin.archived"))
+    end
+
+    assert_equal "open", item.reload.external_state
+    assert item.status_new?
+  end
+
+  test "a customer part without an id stores nothing and records the error on the source" do
+    assert_no_difference [ -> { Item.count }, -> { Message.count } ] do
+      assert_nil Connectors::Intercom.call(intercom_replied(id: nil))
+    end
+
+    assert_match "Intercom: ", @source.reload.last_error
+    assert_match "External can't be blank", @source.last_error
+  end
+
+  test "a message with an unreadable or missing time is stored as written now" do
+    freeze_time
+    unreadable = intercom_replied(id: "bad-time", created_at: "this morning")
+    missing = intercom_replied(id: "no-time", created_at: nil)
+    missing["data"]["item"]["created_at"] = nil
+
+    [ unreadable, missing ].each do |payload|
+      assert_equal Time.current, Connectors::Intercom.call(payload).message.occurred_at
+    end
+  end
+
+  test "a notification without an app id stores the message without a permalink" do
+    assert_nil Connectors::Intercom.call(intercom_created.except("app_id")).item.permalink
+  end
+
   test "an email address typed into Fin becomes the author email of an unidentified lead" do
     Connectors::Intercom.call(intercom_replied(id: "fin-1", body: "<p>I was charged but still see the paywall</p>").tap { |payload| strip_author(payload) })
     result = Connectors::Intercom.call(intercom_replied(id: "fin-2", body: "<p>dana@example.com</p>").tap { |payload| strip_author(payload) })

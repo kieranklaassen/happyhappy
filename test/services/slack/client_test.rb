@@ -38,6 +38,20 @@ class Slack::ClientTest < ActiveSupport::TestCase
     assert_equal "Slack: channel_not_found", error.message
   end
 
+  test "an unexpected HTTP status is not retryable" do
+    stub_slack_post_message(status: 404, body: "not found")
+
+    error = assert_raises(Slack::Client::Error) { post }
+    assert_not_kind_of Slack::Client::RetryableError, error
+    assert_equal "Slack HTTP 404", error.message
+  end
+
+  test "an unreadable response is retryable" do
+    stub_slack_post_message(body: "<html>maintenance</html>")
+
+    assert_raises(Slack::Client::RetryableError, match: /unreadable/) { post }
+  end
+
   test "a missing token fails without calling Slack" do
     error = assert_raises(Slack::Client::Error) do
       Slack::Client.new(token: nil).post_message(channel: "C1", text: "hi", blocks: BLOCKS)

@@ -92,6 +92,36 @@ class Classification::ApplyTest < ActiveSupport::TestCase
     assert item.question?
   end
 
+  test "a human-set category is not replaced by a new classification" do
+    item = new_item(category: categories(:billing), category_human_set: true)
+
+    classify(add_message(item), category: "bug", category_probability: 0.3)
+
+    assert_equal categories(:billing), item.reload.category
+    assert_not item.needs_review?
+  end
+
+  test "a none product does not fall back to a retired default product" do
+    item = new_item(source: sources(:lex_legacy), product: nil)
+
+    classify(add_message(item), product: "none")
+
+    assert_nil item.reload.product
+  end
+
+  test "a label the classifier gave no probability for is flagged for review" do
+    item = new_item
+    answers = FakeClassifier.answers
+    answers["category"] = answers["category"].except("probabilities", "confidence")
+
+    Classification::Apply.call(message: add_message(item), answers: answers)
+
+    item.reload
+    assert_equal categories(:bug), item.category
+    assert_nil item.category_probability
+    assert item.needs_review?
+  end
+
   test "an off-topic reply on an angry product thread keeps the item relevant with the last relevant labels" do
     item = new_item
     classify(add_message(item, at: 10.minutes.ago), product: "cora", category: "bug", sentiment: "complaint", anger: 0.9)
@@ -293,6 +323,27 @@ class Classification::ApplyTest < ActiveSupport::TestCase
     refute item.relevant?
     assert_nil item.anger_probability
     refute_includes Item.relevant, item
+  end
+
+  test "an item an agent holds keeps its relevance and anger when only the team has spoken" do
+    item = new_item(status: "claimed", claimed_by_agent: agents(:cursor), anger_probability: 0.85, relevance_probability: 0.93)
+
+    classify(add_message(item, body: "Looking into it", author_role: "team"), anger: 0.1)
+
+    item.reload
+    assert item.relevant?
+    assert_in_delta 0.85, item.anger_probability
+    assert_in_delta 0.93, item.relevance_probability
+  end
+
+  test "an item a person marked relevant stays relevant when only the team has spoken" do
+    item = new_item(relevant: true, relevant_human_set: true, anger_probability: 0.4)
+
+    classify(add_message(item, body: "Monologue 2.0 is out today!", author_role: "team"))
+
+    item.reload
+    assert item.relevant?
+    assert_nil item.anger_probability
   end
 
   test "an unknown author takes the classifier's team_author answer" do

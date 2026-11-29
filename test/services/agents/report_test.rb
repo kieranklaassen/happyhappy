@@ -60,6 +60,20 @@ class Agents::ReportTest < ActiveSupport::TestCase
     assert_equal @cursor, @item.claimed_by_agent
   end
 
+  test "a report that loses the race to a reassignment is refused and records nothing" do
+    reassign = -> { Agents::Release.call(item: Item.find(@item.id), actor: users(:one)) }
+    @item.define_singleton_method(:reload) do |*options|
+      super(*options).tap { reassign.call }
+    end
+
+    result = report(status: "handled")
+
+    assert_equal :not_holder, result.error
+    assert @item.status_new?
+    assert_nil @item.claimed_by_agent
+    assert_empty @item.events.where(kind: "reported")
+  end
+
   test "an agent cannot report on an item nobody claimed" do
     assert_equal :not_holder, report(item: items(:angry_slack), status: "handled").error
   end
@@ -77,6 +91,15 @@ class Agents::ReportTest < ActiveSupport::TestCase
     assert_equal :invalid, report(link: "javascript:alert(1)", status: "handled").error
     assert_equal :invalid, report(link: "not a url", status: "handled").error
     assert @item.reload.status_claimed?
+  end
+
+  test "an overlong summary or link is invalid" do
+    longest_link = "https://example.com/".ljust(Agents::Report::LINK_MAX, "x")
+
+    assert_equal :invalid, report(summary: "x" * (Agents::Report::SUMMARY_MAX + 1), status: "handled").error
+    assert_equal :invalid, report(link: "#{longest_link}x", status: "handled").error
+    assert @item.reload.status_claimed?
+    assert report(summary: "x" * Agents::Report::SUMMARY_MAX, link: longest_link, status: "handled").success?
   end
 
   test "a blank link is stored as none" do

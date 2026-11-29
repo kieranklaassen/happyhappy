@@ -82,6 +82,21 @@ class DigestDispatchJobTest < ActiveJob::TestCase
     assert_equal 1, slack_posts.count { |post| post["channel"] == "C0CORASUPPORT" }
   end
 
+  test "a product another dispatcher claims mid-run gets no second digest" do
+    travel_to Time.zone.local(2030, 1, 15, 18, 0)
+    rival = lambda do |*|
+      (Product.where(slug: %w[cora spiral]) - DailyDigest.all.map(&:product)).each do |product|
+        DailyDigest.create!(product: product, date: Date.new(2030, 1, 15))
+      end
+    end
+
+    assert_enqueued_jobs 1, only: PostDigestJob do
+      ActiveSupport::Notifications.subscribed(rival, "enqueue.active_job") { DigestDispatchJob.perform_now }
+    end
+
+    assert_equal [ 1, 1 ], DailyDigest.group(:product_id).count.values
+  end
+
   test "covers AE8: a quiet day still posts a digest covering the previous calendar day" do
     stub_slack_post_message
     travel_to Time.zone.local(2030, 1, 15, 9, 0)

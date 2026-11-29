@@ -87,6 +87,34 @@ class Slack::OverviewMessageTest < ActiveSupport::TestCase
     assert_includes rendered(payload), "Quiet day: no new customer feedback."
   end
 
+  test "a quiet day still reports unusual activity" do
+    create_anomaly!(expected: 0.4, actual: 9, window_start: @noon - 1.hour, window_end: @noon)
+
+    payload = overview.to_h
+
+    assert_includes rendered(payload), "Quiet day: no new customer feedback."
+    assert_includes section(payload, "*Unusual activity*"), "*Cora*: bug messages spiked"
+  end
+
+  test "items with no product are labelled so in needs attention and standout praise" do
+    add_item(product: nil, sentiment: "complaint", actionability: 0.95, handle: "which_app")
+    add_item(product: nil, sentiment: "praise", handle: "every_fan")
+
+    payload = overview.to_h
+
+    assert_match(/which_app> · No product \(act now, 95%\)/, section(payload, "*Needs attention*"))
+    assert_match(/every_fan> · No product$/, section(payload, "*Standout praise*"))
+  end
+
+  test "counts the items agents handled that day once each" do
+    item = add_item(product: products(:cora), sentiment: "question", handle: "helped")
+    2.times do
+      item.events.create!(kind: :reported, actor: agents(:cursor), data: { summary: "Done", status: "handled" }, created_at: @noon)
+    end
+
+    assert_includes rendered(overview.to_h), "Agents handled 1 item."
+  end
+
   test "the day is the calendar day in the given time zone" do
     add_item(product: products(:cora), sentiment: "question", handle: "late_night", occurred_at: @day.in_time_zone(@zone).end_of_day - 1.minute)
     add_item(product: products(:cora), sentiment: "question", handle: "next_morning", occurred_at: @day.in_time_zone(@zone).end_of_day + 1.minute)
