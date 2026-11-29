@@ -45,6 +45,10 @@ class ItemsQuery
   ACTIVE_ANOMALIES = "active"
   TRUE_VALUES = [ true, "true", "1" ].freeze
   FALSE_VALUES = [ false, "false", "0" ].freeze
+  # Filters whose value is compared with one column as it is.
+  COLUMNS = { sentiment: :sentiment, status: :status, source: :source_id, source_kind: :source_kind,
+              actionability: :actionability_band, needs_review: :needs_review, overdue: :overdue }.freeze
+  private_constant :COLUMNS
 
   def self.from_params(params)
     new(**params.permit(*SCALAR_FILTERS, *LIST_FILTERS, **LIST_FILTERS.index_with { [] }).to_h.symbolize_keys)
@@ -64,40 +68,44 @@ class ItemsQuery
   def call
     scope = filters[:sort] == "actionability" ? Item.by_actionability : Item.recent_first
     scope = by_relevance(scope)
-    scope = scope.where(actionability_band: filters[:actionability]) if filters[:actionability]
-    scope = scope.where(actionability: filters[:min_actionability]..) if filters[:min_actionability]
+    scope = scope.where(column_conditions)
     scope = by_product(scope, filters[:product]) if filters[:product]
     scope = by_category(scope, filters[:category]) if filters[:category]
-    scope = scope.where(sentiment: filters[:sentiment]) if filters[:sentiment]
-    scope = scope.where(status: filters[:status]) if filters[:status]
-    scope = scope.where(source_id: filters[:source]) if filters[:source]
-    scope = scope.where(source_kind: filters[:source_kind]) if filters[:source_kind]
-    scope = scope.where(last_message_at: range_start..) if range_start
-    scope = scope.where(last_message_at: ...filters[:until]) if filters[:until]
-    scope = scope.where(needs_review: true) if filters[:needs_review]
-    scope = scope.where(overdue: true) if filters[:overdue]
+    scope = scope.where(actionability: filters[:min_actionability]..) if filters[:min_actionability]
+    scope = by_last_message(scope)
     scope = scope.where(id: anomaly_item_ids) if filters[:anomaly]
     scope
   end
 
   private
 
+  # Keys are in the order `filters` lists them, and values are checked in that order, so the first invalid one
+  # is the one reported. Relevance is last because its default depends on the other filters.
   def normalize(raw)
-    normalized = {}
-    LIST_FILTERS.each do |name|
-      values = Array(raw[name]).map { |value| value.to_s.strip }.compact_blank.uniq
-      normalized[name] = validate_list(name, values) if values.any?
-    end
-    normalized[:range] = validate_range(raw[:range]) if raw[:range].present?
-    normalized[:since] = parse_time(:since, raw[:since]) if raw[:since].present?
-    normalized[:until] = parse_time(:until, raw[:until]) if raw[:until].present?
-    normalized[:needs_review] = true if flag(:needs_review, raw[:needs_review])
-    normalized[:overdue] = true if flag(:overdue, raw[:overdue])
-    normalized[:anomaly] = validate_anomaly(raw[:anomaly]) if raw[:anomaly].present?
-    normalized[:min_actionability] = parse_score(raw[:min_actionability]) if raw[:min_actionability].present?
-    normalized[:sort] = validate_sort(raw[:sort]) if raw[:sort].present?
+    normalized = {
+      **normalize_lists(raw),
+      range: if_present(raw[:range]) { |value| validate_range(value) },
+      since: if_present(raw[:since]) { |value| parse_time(:since, value) },
+      until: if_present(raw[:until]) { |value| parse_time(:until, value) },
+      needs_review: flag(:needs_review, raw[:needs_review]),
+      overdue: flag(:overdue, raw[:overdue]),
+      anomaly: if_present(raw[:anomaly]) { |value| validate_anomaly(value) },
+      min_actionability: if_present(raw[:min_actionability]) { |value| parse_score(value) },
+      sort: if_present(raw[:sort]) { |value| validate_sort(value) }
+    }.compact
     normalized[:relevance] = validate_relevance(raw[:relevance].presence || default_relevance(normalized))
     normalized
+  end
+
+  def normalize_lists(raw)
+    LIST_FILTERS.each_with_object({}) do |name, lists|
+      values = Array(raw[name]).map { |value| value.to_s.strip }.compact_blank.uniq
+      lists[name] = validate_list(name, values) if values.any?
+    end
+  end
+
+  def if_present(value)
+    yield value if value.present?
   end
 
   def validate_list(name, values)
@@ -152,11 +160,23 @@ class ItemsQuery
     raise InvalidFilter.new(name, "must be an ISO 8601 time")
   end
 
+  # true, or nil when the flag is off and so not a filter.
   def flag(name, value)
-    return false if value.nil? || value == "" || FALSE_VALUES.include?(value)
+    return if value.nil? || value == "" || FALSE_VALUES.include?(value)
     return true if TRUE_VALUES.include?(value)
 
     raise InvalidFilter.new(name, "must be true or false")
+  end
+
+  def column_conditions
+    filters.slice(*COLUMNS.keys).transform_keys(COLUMNS)
+  end
+
+  def by_last_message(scope)
+    start = range_start
+    scope = scope.where(last_message_at: start..) if start
+    scope = scope.where(last_message_at: ...filters[:until]) if filters[:until]
+    scope
   end
 
   def range_start
