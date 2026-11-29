@@ -2,6 +2,7 @@ require "test_helper"
 
 class Webhooks::FanOutTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
+  include AnomalyHelper
   include WebhookEndpointHelper
 
   setup { @item = items(:angry_slack) }
@@ -144,5 +145,129 @@ class Webhooks::FanOutTest < ActiveSupport::TestCase
     assert_equal message.body, payload.dig("message", "body")
     assert_includes payload["untrusted_fields"], "message.body"
     assert_includes payload["untrusted_fields"], "item.author.handle"
+  end
+
+  test "call returns the deliveries grouped by event, then by endpoint, and enqueues each in that order" do
+    event = record_unsent_event!(:reported, summary: "Refunded", status: "handled", from: "in_progress")
+    both = create_webhook_endpoint
+    status_only = create_webhook_endpoint(events: %w[item.status_changed])
+
+    deliveries = assert_payloads_built(:for_event, 2) { Webhooks::FanOut.call(event) }
+
+    assert_equal [ [ "agent.reported", both ], [ "item.status_changed", both ], [ "item.status_changed", status_only ] ],
+      deliveries.map { |delivery| [ delivery.event, delivery.webhook_endpoint ] }
+    assert_equal [ event ], deliveries.map(&:item_event).uniq
+    assert_created_and_enqueued deliveries
+  end
+
+  test "call queries nothing for backfilled history or a kind without a webhook event" do
+    backfilled = record_unsent_event!(:arrived, backfill: true)
+    overdue = record_unsent_event!(:overdue, agent_id: 1)
+    create_webhook_endpoint
+
+    assert_no_queries do
+      assert_equal [], Webhooks::FanOut.call(backfilled)
+      assert_equal [], Webhooks::FanOut.call(overdue)
+    end
+  end
+
+  test "call loads only the endpoints when none is active" do
+    event = record_unsent_event!(:arrived)
+    create_webhook_endpoint(active: false)
+
+    assert_queries_count(1) { assert_equal [], Webhooks::FanOut.call(event) }
+  end
+
+  test "call loads only the endpoints and the item, and builds no payload, when no endpoint matches" do
+    event = record_unsent_event!(:arrived)
+    create_webhook_endpoint(events: %w[item.escalated])
+    create_webhook_endpoint(product_ids: [ products(:spiral).id ])
+
+    assert_payloads_built(:for_event, 0) do
+      assert_queries_count(2) { assert_equal [], Webhooks::FanOut.call(event) }
+    end
+  end
+
+  test "anomaly sends one payload to every matching endpoint and enqueues each in order" do
+    anomaly = create_anomaly!
+    matching = create_anomaly_and_incident_endpoints
+
+    deliveries = assert_payloads_built(:for_anomaly, 1) { Webhooks::FanOut.anomaly(anomaly) }
+
+    assert_equal matching, deliveries.map(&:webhook_endpoint)
+    assert_equal [ [ DetectedAnomaly::WEBHOOK_EVENT, nil ] ], deliveries.map { |delivery| [ delivery.event, delivery.item_event ] }.uniq
+    assert_equal [ "evt_anomaly_#{anomaly.id}_detected" ] * 2, deliveries.map { |delivery| delivery.payload["id"] }
+    assert_created_and_enqueued deliveries
+  end
+
+  test "anomaly loads only the endpoints and builds no payload when none matches" do
+    anomaly = DetectedAnomaly.find(create_anomaly!.id)
+    create_webhook_endpoint(events: [ Incident::WEBHOOK_EVENT ], category_ids: [ categories(:bug).id ])
+    create_webhook_endpoint(product_ids: [ products(:spiral).id ])
+
+    assert_payloads_built(:for_anomaly, 0) do
+      assert_queries_count(1) { assert_equal [], Webhooks::FanOut.anomaly(anomaly) }
+    end
+  end
+
+  test "incident sends one payload to every matching endpoint and enqueues each in order" do
+    incident = resolved_incident
+    matching = create_anomaly_and_incident_endpoints
+
+    deliveries = assert_payloads_built(:for_incident, 1) { Webhooks::FanOut.incident(incident) }
+
+    assert_equal matching, deliveries.map(&:webhook_endpoint)
+    assert_equal [ [ Incident::WEBHOOK_EVENT, nil ] ], deliveries.map { |delivery| [ delivery.event, delivery.item_event ] }.uniq
+    assert_equal [ "evt_incident_#{incident.id}_resolved" ] * 2, deliveries.map { |delivery| delivery.payload["id"] }
+    assert_created_and_enqueued deliveries
+  end
+
+  test "incident loads its anomalies only for a subscribed endpoint and builds no payload when none matches" do
+    incident = resolved_incident
+    create_webhook_endpoint(events: [ DetectedAnomaly::WEBHOOK_EVENT ])
+
+    assert_payloads_built(:for_incident, 0) do
+      assert_queries_count(1) { assert_equal [], Webhooks::FanOut.incident(incident) }
+
+      create_webhook_endpoint(product_ids: [ products(:spiral).id ])
+      assert_queries_count(2) { assert_equal [], Webhooks::FanOut.incident(incident) }
+    end
+  end
+
+  private
+
+  # With no endpoints yet, the event's own after-commit fan-out sends nothing.
+  def record_unsent_event!(kind, **data)
+    @item.record_event!(kind, **data)
+  end
+
+  def resolved_incident
+    incident = Incident.for_anomaly!(create_anomaly!)
+    incident.update!(status: :resolved, resolved_at: Time.current)
+    Incident.find(incident.id)
+  end
+
+  # Returns the two that match a Cora anomaly or incident.
+  def create_anomaly_and_incident_endpoints
+    first = create_webhook_endpoint(product_ids: [ products(:cora).id ])
+    create_webhook_endpoint(product_ids: [ products(:spiral).id ])
+    create_webhook_endpoint(events: %w[item.arrived])
+    create_webhook_endpoint(active: false)
+    [ first, create_webhook_endpoint ]
+  end
+
+  def assert_payloads_built(builder, count)
+    built = 0
+    original = Webhooks::Payload.method(builder)
+    Webhooks::Payload.define_singleton_method(builder) { |*args| original.call(*args).tap { built += 1 } }
+    yield.tap { assert_equal count, built }
+  ensure
+    Webhooks::Payload.define_singleton_method(builder, original) if original
+  end
+
+  def assert_created_and_enqueued(deliveries)
+    assert_equal WebhookDelivery.order(:id).to_a, deliveries
+    jobs = enqueued_jobs.select { |job| job["job_class"] == "WebhookDeliveryJob" }
+    assert_equal deliveries.map { |delivery| [ { "_aj_globalid" => delivery.to_global_id.to_s } ] }, jobs.map { |job| job["arguments"] }
   end
 end
