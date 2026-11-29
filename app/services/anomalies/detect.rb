@@ -27,6 +27,28 @@ module Anomalies
     MAX_Z = 99.0
     HOUR_ANCHOR = 15.minutes.to_i
 
+    # One line's recorded rows as its windows are scanned: `open` is the row the running spike extends,
+    # `quiet` the resolved row keeping the series silent. A new row for old history is open but not active.
+    LineState = Struct.new(:rows, :open, :quiet) do
+      def self.from(rows)
+        open = rows.select(&:active?).max_by(&:window_end)
+        quiet = rows.select(&:resolved?).max_by(&:window_end)
+        quiet = nil if quiet && open && open.window_end > quiet.window_end
+        new(rows, open, quiet)
+      end
+
+      def row_for(point)
+        overlapping = rows.find { |row| row.window_start < point.window_end && row.window_end > point.window_start }
+        overlapping || open || quiet
+      end
+
+      def opened(row)
+        rows << row
+        self.open = row
+      end
+    end
+    private_constant :LineState
+
     def self.call(...)
       new(...).call
     end
@@ -81,35 +103,38 @@ module Anomalies
     end
 
     def process(line, rows)
-      open_row = rows.select(&:active?).max_by(&:window_end)
-      quiet_row = rows.select(&:resolved?).max_by(&:window_end)
-      quiet_row = nil if quiet_row && open_row && open_row.window_end > quiet_row.window_end
+      state = LineState.from(rows)
 
       (@scan_from...line.points.size).each do |index|
-        point = line.points[index]
         verdict = judge(line, index)
         next if verdict.nil?
 
         if verdict
-          overlapping = rows.find { |row| row.window_start < point.window_end && row.window_end > point.window_start }
-          target = overlapping || open_row || quiet_row
-          if target&.resolved?
-            extend_quietly(target, point) if target == quiet_row
-          elsif target && (target == open_row || target.active?)
-            extend_row(target, line, point, verdict)
-            open_row = target
-          elsif overlapping.nil?
-            open_row = create_row(line, point, verdict)
-            rows << open_row
-          end
+          record_spike(line, state, line.points[index], verdict)
         else
-          if open_row && point.window_end > open_row.window_end
-            open_row.end!(at: @now)
-            open_row = nil
-          end
-          quiet_row = nil if quiet_row && point.window_end > quiet_row.window_end
+          record_normal(state, line.points[index])
         end
       end
+    end
+
+    def record_spike(line, state, point, verdict)
+      row = state.row_for(point)
+      if row.nil?
+        state.opened(create_row(line, point, verdict))
+      elsif row.resolved?
+        extend_quietly(row, point) if row == state.quiet
+      elsif row == state.open || row.active?
+        extend_row(row, line, point, verdict)
+        state.open = row
+      end
+    end
+
+    def record_normal(state, point)
+      if state.open && point.window_end > state.open.window_end
+        state.open.end!(at: @now)
+        state.open = nil
+      end
+      state.quiet = nil if state.quiet && point.window_end > state.quiet.window_end
     end
 
     # nil when the window has too little data or baseline, false when normal, else the detection.
