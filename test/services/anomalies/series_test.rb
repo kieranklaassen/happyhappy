@@ -104,9 +104,9 @@ class Anomalies::SeriesTest < ActiveSupport::TestCase
   test "an unknown mood becomes its own mood share" do
     customer_message!(at: @last + 1.minute, author: "ana")
     original = Mood.method(:for)
-    Mood.define_singleton_method(:for) { |**| "relieved" }
+    Mood.define_singleton_method(:for) { |**| "bemused" }
 
-    assert_in_delta 1.0, line("mood_share", dimension: "relieved").points.last.value
+    assert_in_delta 1.0, line("mood_share", dimension: "bemused").points.last.value
     assert_in_delta 0.0, line("mood_share", dimension: "beaming").points.last.value
   ensure
     Mood.define_singleton_method(:for, original)
@@ -146,5 +146,77 @@ class Anomalies::SeriesTest < ActiveSupport::TestCase
     identify.(7)
 
     assert_equal 5, line("mood_share", dimension: "meh").points.last.count
+  end
+
+  test "lines come product first, then per source, each in metric order with categories by id" do
+    customer_message!(at: @last + 1.minute, category: categories(:bug))
+    customer_message!(at: @last + 2.minutes, category: categories(:praise), source: sources(:intercom_inbox))
+
+    all = lines
+    assert_equal [ nil, sources(:slack_community).id, sources(:intercom_inbox).id ], all.map(&:source_id).uniq
+    category_lines = [ categories(:praise).id, categories(:bug).id ].sort.map { |id| [ "category_volume", id.to_s ] }
+    assert_equal [ [ "volume", nil ], [ "complaint_share", nil ], [ "mean_anger", nil ] ] +
+      Mood::ALL.map { |mood| [ "mood_share", mood ] } + category_lines,
+      all.select { |candidate| candidate.source_id.nil? }.map { |candidate| [ candidate.metric, candidate.dimension ] }
+  end
+
+  test "item ids are unique, newest first, and angriest first for anger" do
+    older = customer_message!(at: @last + 1.minute, sentiment: "complaint", anger: 0.5, category: categories(:bug), author: "ana")
+    newer = customer_message!(at: @last + 2.minutes, sentiment: "complaint", anger: 0.7, category: categories(:bug), author: "bo")
+    cy = customer_message!(at: @last + 3.minutes, sentiment: "complaint", anger: Mood::GRUMPY_ANGER, category: categories(:bug), author: "cy")
+    follow_up!(older, at: @last + 4.minutes, anger: 0.6)
+
+    newest_first = [ older.item_id, cy.item_id, newer.item_id ]
+    bugs = line("category_volume", dimension: categories(:bug).id.to_s).points.last
+    assert_equal [ 4, newest_first ], [ bugs.value, bugs.item_ids ]
+    assert_equal newest_first, line("volume").points.last.item_ids
+    assert_equal newest_first, line("complaint_share").points.last.item_ids
+    assert_equal [ newer.item_id, older.item_id, cy.item_id ], line("mean_anger").points.last.item_ids
+  end
+
+  test "furious follows the product's own escalation threshold, else the setting's" do
+    customer_message!(at: @last + 1.minute, anger: 0.5)
+    furious = -> { line("mood_share", dimension: "furious").points.last.value }
+
+    products(:cora).update!(escalation_threshold: nil)
+    Setting.current.update!(escalation_threshold: 0.6)
+    assert_equal 0.0, furious.call
+    products(:cora).update!(escalation_threshold: 0.4)
+    assert_equal 1.0, furious.call
+  end
+
+  test "an unclassified message counts for volume and category but never for sentiment, anger, or mood" do
+    first = customer_message!(at: @last + 1.minute, sentiment: "praise", anger: 0.0, category: categories(:bug))
+    follow_up!(first, at: @last + 2.minutes, anger: 0.95, classified_at: nil)
+    follow_up!(first, at: @last + 1.minute, anger: nil)
+
+    assert_equal 3, line("volume").points.last.value
+    assert_equal 3, line("category_volume", dimension: categories(:bug).id.to_s).points.last.value
+    assert_equal 2, line("complaint_share").points.last.count
+    assert_equal [ 0.0, 1 ], line("mean_anger").points.last.then { |point| [ point.value, point.count ] }
+    assert_equal 1.0, line("mood_share", dimension: "beaming").points.last.value
+  end
+
+  test "a classified message with neither sentiment nor anger keeps the customer's earlier mood" do
+    first = customer_message!(at: @last + 1.minute, sentiment: nil, anger: 0.5)
+    follow_up!(first, at: @last + 2.minutes, anger: nil)
+
+    assert_equal [ 1.0, 1 ], line("mood_share", dimension: "grumpy").points.last.then { |point| [ point.value, point.count ] }
+    assert_equal 0, line("complaint_share").points.last.count
+  end
+
+  test "every line of a kind shares its empty points" do
+    customer_message!(at: @last + 1.minute, category: categories(:bug))
+
+    lines.group_by(&:count_metric?).each_value do |group|
+      assert_equal 1, group.map { |candidate| candidate.points.first.object_id }.uniq.size
+    end
+  end
+
+  private
+
+  def follow_up!(message, at:, anger:, classified_at: at)
+    message.item.messages.create!(source: message.source, external_id: SecureRandom.uuid, body: "Again",
+      occurred_at: at, anger_probability: anger, classified_at: classified_at)
   end
 end
