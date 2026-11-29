@@ -189,7 +189,7 @@ class Anomalies::SeriesTest < ActiveSupport::TestCase
   test "an unclassified message counts for volume and category but never for sentiment, anger, or mood" do
     first = customer_message!(at: @last + 1.minute, sentiment: "praise", anger: 0.0, category: categories(:bug))
     follow_up!(first, at: @last + 2.minutes, anger: 0.95, classified_at: nil)
-    follow_up!(first, at: @last + 3.minutes, anger: nil)
+    follow_up!(first, at: @last + 1.minute, anger: nil)
 
     assert_equal 3, line("volume").points.last.value
     assert_equal 3, line("category_volume", dimension: categories(:bug).id.to_s).points.last.value
