@@ -76,18 +76,27 @@ module Classification
       # How the customer feels reads the whole thread, imported history included.
       history = classified.select { |message| relevant?(message) }.presence || classified
 
-      # Imported history is created now but written long ago, so it would count as
-      # open; it only speaks for an item no live message has reached.
-      live = classified.reject(&:backfilled?)
-      classified = live if live.any?
-      open = classified.select { |message| message.created_at >= item.status_changed_at }
-      # A message classified after a status change (a late job) has no open
-      # siblings; judge the thread by everything classified so far.
-      open = classified if open.empty?
+      live = live_messages(classified)
+      open = open_messages(item, live)
       relevant = open.select { |message| relevant?(message) }
       return if relevant.empty? && held_relevant?(item)
 
-      current = relevant.last || classified.last
+      assign_labels(item, current: relevant.last || live.last, open:, relevant:, history:)
+    end
+
+    # Imported history is created now but written long ago, so it would count as
+    # open; it only speaks for an item no live message has reached.
+    def live_messages(classified)
+      classified.reject(&:backfilled?).presence || classified
+    end
+
+    # A message classified after a status change (a late job) has no open
+    # siblings; judge the thread by everything classified so far.
+    def open_messages(item, live)
+      live.select { |message| message.created_at >= item.status_changed_at }.presence || live
+    end
+
+    def assign_labels(item, current:, open:, relevant:, history:)
       labels = current.classification_answers
       stance = stance_for(current, history)
 
