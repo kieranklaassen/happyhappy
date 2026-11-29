@@ -70,7 +70,7 @@ module Items
           author_role: author_role
         )
         item.record_event!(:arrived, message_id: message.id, source_id: @source.id, author_role: author_role, **backfill_data)
-        if reopens?(item, author_role)
+        if reopens?(item, message)
           item.change_status!(:new, at: message.created_at, reason: "customer_wrote_again", message_id: message.id)
         end
         @source.record_message_received!
@@ -87,8 +87,8 @@ module Items
         .find_by(external_id: @inbound.external_id)
     end
 
-    def reopens?(item, author_role)
-      !@backfill && author_role != "team" && REOPENING_STATUSES.include?(item.status)
+    def reopens?(item, message)
+      !@backfill && !message.author_team? && REOPENING_STATUSES.include?(item.status)
     end
 
     def backfill_data
