@@ -44,17 +44,13 @@ module Backfill
         response = begin
           yield
         rescue *TRANSIENT_ERRORS => error
-          raise Error, "#{error.class} after #{attempts} attempts" if attempts >= MAX_ATTEMPTS
-
-          @sleeper.call(DEFAULT_RETRY_SECONDS * attempts)
+          back_off(error.class, attempts)
           next
         end
         wait = @throttle.call(response)
 
         if response.status == 429 || response.status >= 500
-          raise Error, "#{describe(response)} after #{attempts} attempts" if attempts >= MAX_ATTEMPTS
-
-          @sleeper.call(wait || DEFAULT_RETRY_SECONDS * attempts)
+          back_off(describe(response), attempts, wait)
           next
         end
 
@@ -63,6 +59,12 @@ module Backfill
 
         return response.body.to_s.empty? ? {} : JSON.parse(response.body)
       end
+    end
+
+    def back_off(reason, attempts, wait = nil)
+      raise Error, "#{reason} after #{attempts} attempts" if attempts >= MAX_ATTEMPTS
+
+      @sleeper.call(wait || DEFAULT_RETRY_SECONDS * attempts)
     end
 
     def describe(response)

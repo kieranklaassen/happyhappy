@@ -157,6 +157,66 @@ class Backfill::HttpClientTest < ActiveSupport::TestCase
     assert_equal [ 1.0, 2.0, 3.0, 4.0, 5.0 ], @sleeps
   end
 
+  test "retries 5xx responses using the throttle wait, zero included" do
+    [ 0.25, 0 ].each do |wait|
+      @sleeps.clear
+      stub_request(:get, "#{BASE_URL}/busy")
+        .to_return({ status: 503, body: "" }, { status: 200, body: { ok: true }.to_json })
+
+      throttle = ->(response) { response.status == 503 ? wait : nil }
+      assert_equal({ "ok" => true }, build_client(throttle: throttle).get("/busy"))
+      assert_equal [ wait ], @sleeps
+    end
+  end
+
+  test "counts transient errors and retryable responses against the same attempts" do
+    stub_request(:get, "#{BASE_URL}/mixed")
+      .to_raise(Faraday::TimeoutError.new("execution expired"))
+      .then.to_return(status: 500, body: "")
+      .then.to_raise(Faraday::ConnectionFailed.new("connection reset"))
+      .then.to_return(status: 429, body: "")
+      .then.to_return(status: 200, body: { ok: true }.to_json)
+
+    assert_equal({ "ok" => true }, build_client.get("/mixed"))
+    assert_equal [ 1.0, 2.0, 3.0, 4.0 ], @sleeps
+  end
+
+  test "sleeps a positive throttle wait before raising on a client error" do
+    stub_request(:get, "#{BASE_URL}/missing").to_return(status: 404, body: "")
+
+    error = assert_raises(Backfill::HttpClient::Error) { build_client(throttle: ->(_response) { 0.5 }).get("/missing") }
+
+    assert_equal "GET /v1/missing returned 404", error.message
+    assert_equal [ 0.5 ], @sleeps
+    assert_requested :get, "#{BASE_URL}/missing", times: 1
+  end
+
+  test "calls throttle on every response, including the last failed attempt" do
+    stub_request(:get, "#{BASE_URL}/broken").to_return(status: 502, body: "")
+    statuses = []
+
+    assert_raises(Backfill::HttpClient::Error) do
+      build_client(throttle: ->(response) { statuses << response.status; nil }).get("/broken")
+    end
+
+    assert_equal Array.new(Backfill::HttpClient::MAX_ATTEMPTS, 502), statuses
+  end
+
+  test "does not retry an error raised by throttle" do
+    stub_request(:get, "#{BASE_URL}/items").to_return(status: 200, body: "{}")
+
+    Backfill::HttpClient::TRANSIENT_ERRORS.each do |error_class|
+      WebMock.reset_executed_requests!
+      throttle = ->(_response) { raise error_class, "from throttle" }
+
+      error = assert_raises(error_class) { build_client(throttle: throttle).get("/items") }
+
+      assert_equal "from throttle", error.message
+      assert_requested :get, "#{BASE_URL}/items", times: 1
+      assert_empty @sleeps
+    end
+  end
+
   private
 
   def build_client(headers: { "Authorization" => "Bearer test-token" }, throttle: ->(_response) { nil })
