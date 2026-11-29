@@ -156,6 +156,28 @@ class ItemsControllerTest < ActionDispatch::IntegrationTest
     assert_includes inertia.props[:options][:products].map { |product| product[:name] }, "Lex"
   end
 
+  test "the item page of an item with no labels yet shows none and offers the active options" do
+    item = items(:needs_review_x)
+    item.update!(product: nil, category: nil)
+
+    get item_path(item)
+
+    assert_response :success
+    props = inertia.props
+    assert_nil props[:item][:labels][:product][:value]
+    assert_nil props[:item][:labels][:category][:value]
+    assert_equal Product.active.ordered.pluck(:name), props[:options][:products].map { |product| product[:name] }
+    assert_equal Category.active.ordered.pluck(:name), props[:options][:categories].map { |category| category[:name] }
+  end
+
+  test "the item page names the agent holding the item" do
+    get item_path(items(:claimed_intercom))
+    assert_equal "Cursor", inertia.props[:item][:claimed_by]
+
+    get item_path(items(:angry_slack))
+    assert_nil inertia.props[:item][:claimed_by]
+  end
+
   test "a missing item is not found" do
     get item_path(id: 0)
 

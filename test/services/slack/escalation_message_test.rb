@@ -41,4 +41,13 @@ class Slack::EscalationMessageTest < ActiveSupport::TestCase
     assert_includes payload[:text], "bo@example.com"
     assert_includes payload[:blocks].second.dig(:text, :text), "I was charged twice"
   end
+
+  test "an item with no permalink links only to happyhappy" do
+    escalation = escalations(:angry_slack_posted)
+    escalation.item.update!(permalink: nil)
+
+    links = Slack::EscalationMessage.new(escalation).to_h[:blocks].last[:elements].sole[:text]
+
+    assert_match %r{\A<[^|>]+/items/#{escalation.item.id}\|Open in happyhappy>\z}, links
+  end
 end

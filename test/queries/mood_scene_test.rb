@@ -79,6 +79,27 @@ class MoodSceneTest < ActiveSupport::TestCase
     assert_equal "beaming", bo.first[:mood]
   end
 
+  test "threads with only an author name are one person per source, and anonymous threads stay apart" do
+    named = [ "Robin Reader", "robin reader " ].map { |name| sparkle_item(author_name: name) }
+    namesake = sparkle_item(source: sources(:discord_spiral), author_name: "Robin Reader")
+    anonymous = Array.new(2) { sparkle_item }
+
+    props = scene
+    robins = characters(props).select { |character| character[:item_id].in?([ *named, namesake ].map(&:id)) }
+    someones = characters(props).select { |character| character[:item_id].in?(anonymous.map(&:id)) }
+
+    assert_equal({ "x" => 2, "discord" => 1 }, robins.to_h { |character| character.values_at(:source_kind, :threads) })
+    assert_equal [ 1, 1 ], someones.map { |character| character[:threads] }
+    assert_equal %w[Someone Someone], someones.map { |character| character[:name] }
+    assert_equal 2, someones.map { |character| character[:seed] }.uniq.size
+  end
+
+  test "a customer known only by email goes by the part before the @" do
+    item = sparkle_item(author_email: "robin@example.com")
+
+    assert_equal "robin", character_for(scene, item)[:name]
+  end
+
   test "furious follows the product's own escalation threshold" do
     item = items(:praise_discord)
     item.update!(sentiment: "complaint", anger_probability: 0.72, last_message_at: 1.hour.ago)
@@ -180,5 +201,12 @@ class MoodSceneTest < ActiveSupport::TestCase
     assert_equal MoodScene::CHARACTERS_PER_PRODUCT + 3, group[:counts]["beaming"]
     assert_equal "Message #{MoodScene::CHARACTERS_PER_PRODUCT - 1}", last[:excerpt]
     assert group[:characters].all? { |character| character[:excerpt].present? }
+  end
+
+  private
+
+  def sparkle_item(source: sources(:x_mentions), **author)
+    Item.create!(source: source, product: products(:sparkle), thread_key: SecureRandom.hex(6),
+      sentiment: "neutral", anger_probability: 0.1, last_message_at: 5.minutes.ago, **author)
   end
 end

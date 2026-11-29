@@ -31,6 +31,26 @@ class WebhookEndpointTest < ActiveSupport::TestCase
     assert_not endpoint.valid?
   end
 
+  test "requires a host in the URL" do
+    endpoint = WebhookEndpoint.new(name: "Hostless", url: "https:///hook", events: %w[item.arrived])
+
+    assert_not endpoint.valid?
+    assert_equal [ "must be an https URL" ], endpoint.errors[:url]
+  end
+
+  test "development also takes an http URL and says so when refusing others" do
+    original = Rails.env
+    Rails.env = "development"
+    endpoint = WebhookEndpoint.new(name: "Local", url: "http://localhost:4000/hook", events: %w[item.arrived])
+    assert endpoint.valid?
+
+    endpoint.url = "ftp://hooks.example.com"
+    assert_not endpoint.valid?
+    assert_equal [ "must be an http or https URL" ], endpoint.errors[:url]
+  ensure
+    Rails.env = original
+  end
+
   test "requires at least one known event and known sentiments" do
     endpoint = WebhookEndpoint.new(name: "Empty", url: WEBHOOK_TEST_URL, events: [ "" ])
     assert_not endpoint.valid?

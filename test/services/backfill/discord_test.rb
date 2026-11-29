@@ -94,6 +94,45 @@ class Backfill::DiscordTest < ActiveSupport::TestCase
     assert_equal [ 0.25 ], @sleeps
   end
 
+  test "a 429 that names no wait, or is not JSON, retries after the default pause" do
+    stub_request(:get, "#{API}/channels/#{CHANNEL}")
+      .to_return({ status: 429, body: "{}" }, { status: 429, body: "<html>rate limited</html>" },
+        { status: 200, body: { id: CHANNEL, type: 0, guild_id: GUILD }.to_json })
+
+    assert_equal 103, backfill.sole.created
+    assert_equal [ 1, 2 ].map { |attempt| attempt * Backfill::HttpClient::DEFAULT_RETRY_SECONDS }, @sleeps
+  end
+
+  test "an exhausted rate limit waits for its reset, when Discord names one" do
+    channel = { id: CHANNEL, type: 0, guild_id: GUILD }.to_json
+    stub_request(:get, "#{API}/channels/#{CHANNEL}").to_return(
+      { status: 200, body: channel, headers: { "x-ratelimit-remaining" => "0", "x-ratelimit-reset-after" => "1.5" } },
+      { status: 200, body: channel, headers: { "x-ratelimit-remaining" => "0" } }
+    )
+
+    backfill
+    assert_equal [ 1.5 ], @sleeps
+
+    backfill
+    assert_equal [ 1.5 ], @sleeps
+  end
+
+  test "pages archived threads from the last one's archive time until one is older than the cutoff" do
+    first_archived, second_archived = 10.days.ago.iso8601, 20.days.ago.iso8601
+    stub_discord("/channels/#{CHANNEL}/threads/archived/public", { "has_more" => true, "threads" => [
+      archived_thread("1201", first_archived)
+    ] }, query: { "limit" => "100" })
+    stub_discord("/channels/#{CHANNEL}/threads/archived/public", { "has_more" => true, "threads" => [
+      archived_thread("1203", second_archived), archived_thread("1204", 100.days.ago.iso8601)
+    ] }, query: { "limit" => "100", "before" => first_archived })
+    stub_discord("/channels/1203/messages", [ discord_message(5200, at: 21.days.ago, channel: "1203") ],
+      query: { "limit" => "100" })
+
+    assert_equal 104, backfill.sole.created
+    assert_equal "#{CHANNEL}:1203", @source.messages.find_by!(external_id: "5200").item.thread_key
+    assert_requested :get, "#{API}/channels/#{CHANNEL}/threads/archived/public", query: hash_including({}), times: 2
+  end
+
   test "an unreadable channel is reported on its source instead of raising" do
     stub_request(:get, "#{API}/channels/#{CHANNEL}").to_return(status: 403, body: { message: "Missing Access" }.to_json)
 
@@ -123,6 +162,10 @@ class Backfill::DiscordTest < ActiveSupport::TestCase
     request = stub_request(:get, "#{API}#{path}").with(headers: { "Authorization" => "Bot test-token" })
     request = request.with(query: query) if query
     request.to_return(status: 200, body: body.to_json, headers: { "Content-Type" => "application/json" })
+  end
+
+  def archived_thread(id, archived_at)
+    { "id" => id, "parent_id" => CHANNEL, "thread_metadata" => { "archive_timestamp" => archived_at } }
   end
 
   def discord_message(id, at:, channel: CHANNEL, bot: false)

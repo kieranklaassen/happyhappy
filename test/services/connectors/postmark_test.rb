@@ -139,6 +139,22 @@ class Connectors::PostmarkTest < ActiveSupport::TestCase
     assert_match "External can't be blank", @source.reload.last_error
   end
 
+  test "a mail with an unreadable date is stored as received now" do
+    freeze_time
+    mail = payload("inbound_first").merge("Date" => "Thu, 45 Sep 2026 13:12:45 +0000")
+
+    assert_equal Time.current, Connectors::Postmark.call(mail).message.occurred_at
+  end
+
+  test "a mail with neither threading headers nor a sender records the error on the source and raises" do
+    mail = payload("inbound_first").except("From", "FromFull", "FromName").merge("Headers" => [])
+
+    assert_no_difference -> { Item.count } do
+      assert_raises(ActiveModel::ValidationError) { Connectors::Postmark.call(mail) }
+    end
+    assert_match "Thread key can't be blank", @source.reload.last_error
+  end
+
   private
 
   def payload(name)

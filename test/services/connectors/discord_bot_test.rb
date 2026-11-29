@@ -5,7 +5,8 @@ class Connectors::DiscordBotTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
 
   setup do
-    @logger = ActiveSupport::Logger.new(StringIO.new)
+    @log = StringIO.new
+    @logger = ActiveSupport::Logger.new(@log)
     @bot = Connectors::DiscordBot.new(token: "test-token", logger: @logger)
   end
 
@@ -89,5 +90,77 @@ class Connectors::DiscordBotTest < ActiveSupport::TestCase
     @bot.check_health
 
     assert_equal "Discord: Missing Access", sources(:discord_spiral).reload.last_error
+  end
+
+  test "run checks health until the gateway closes, surviving a check that fails" do
+    Connectors::Discord.record_gateway_error!("disconnected, reconnecting")
+    asleep, wake = Queue.new, Queue.new
+    health_thread = nil
+    @bot.define_singleton_method(:sleep) do |seconds|
+      health_thread = Thread.current
+      asleep << seconds
+      wake.pop
+    end
+    checks = 0
+    gateway = @bot.instance_variable_get(:@bot)
+    gateway.define_singleton_method(:connected?) { (checks += 1) == 1 ? raise(IOError, "socket closed") : true }
+    sleeps = []
+    gateway.define_singleton_method(:run) do
+      sleeps << asleep.pop(timeout: 10)
+      2.times do
+        wake << true
+        sleeps << asleep.pop(timeout: 10)
+      end
+    end
+
+    @bot.run
+
+    assert_equal [ Connectors::DiscordBot::HEALTH_CHECK_SECONDS ] * 3, sleeps
+    assert_match "[discord] health check failed: IOError: socket closed", @log.string
+    assert_nil sources(:discord_spiral).reload.last_error
+    assert health_thread.join(10), "the health check outlived the gateway"
+  end
+
+  test "stop closes the gateway" do
+    stopped = 0
+    @bot.instance_variable_get(:@bot).define_singleton_method(:stop) { stopped += 1 }
+
+    @bot.stop
+
+    assert_equal 1, stopped
+  end
+
+  test "a failed lookup of a channel no source covers is logged and never raised" do
+    stub_request(:get, "https://discord.com/api/v9/channels/1287654321098765313").to_return(status: 403, body: "{}")
+
+    assert_no_difference -> { Message.count } do
+      @bot.handle_message(JSON.parse(file_fixture("discord/message_create_in_thread.json").read))
+    end
+
+    assert_match "[discord] message 1287657000098765313 failed: Discordrb::Errors::NoPermission", @log.string
+    assert_nil sources(:discord_spiral).reload.last_error
+  end
+
+  test "a message in an unconfigured channel that is no thread is ignored, even under a configured parent" do
+    channel = JSON.parse(file_fixture("discord/thread_channel.json").read).merge("type" => 0)
+    stub_request(:get, "https://discord.com/api/v9/channels/1287654321098765313")
+      .to_return(status: 200, body: channel.to_json)
+
+    assert_no_difference -> { Message.count } do
+      @bot.handle_message(JSON.parse(file_fixture("discord/message_create_in_thread.json").read))
+    end
+
+    assert_empty @log.string
+  end
+
+  test "a message in a channel Discord no longer knows is ignored" do
+    stub_request(:get, "https://discord.com/api/v9/channels/1287654321098765313")
+      .to_return(status: 404, body: { code: 10_003, message: "Unknown Channel" }.to_json)
+
+    assert_no_difference -> { Message.count } do
+      @bot.handle_message(JSON.parse(file_fixture("discord/message_create_in_thread.json").read))
+    end
+
+    assert_empty @log.string
   end
 end

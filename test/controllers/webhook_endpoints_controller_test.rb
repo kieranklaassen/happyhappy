@@ -64,6 +64,32 @@ class WebhookEndpointsControllerTest < ActionDispatch::IntegrationTest
     assert_equal %w[item.classified], inertia.props[:endpoint][:events]
   end
 
+  test "the edit form carries the saved endpoint without its secret and keeps a retired product it filters on" do
+    retired = products(:lex)
+    @endpoint.update!(product_ids: [ products(:cora).id, retired.id ])
+
+    get edit_webhook_endpoint_path(@endpoint)
+
+    assert_response :success
+    assert_inertia_component "webhook_endpoints/form"
+    assert_equal @endpoint.id, inertia.props[:endpoint][:id]
+    assert_equal WEBHOOK_TEST_URL, inertia.props[:endpoint][:url]
+    assert_equal %w[item.escalated], inertia.props[:endpoint][:events]
+    assert_includes inertia.props[:products].map { |product| product[:name] }, retired.name
+    assert_not_includes response.body, @endpoint.secret
+  end
+
+  test "a refused update returns to the form with the error and changes nothing" do
+    patch webhook_endpoint_path(@endpoint), params: { webhook_endpoint: {
+      name: "Renamed", url: "http://bot.example.com/hook", events: %w[item.escalated]
+    } }
+
+    assert_redirected_to edit_webhook_endpoint_path(@endpoint)
+    assert_equal [ "Ops hook", WEBHOOK_TEST_URL ], @endpoint.reload.values_at(:name, :url)
+    follow_redirect!
+    assert_includes inertia.props[:errors][:url], "must be an https URL"
+  end
+
   test "updating clears filters and can deactivate" do
     patch webhook_endpoint_path(@endpoint), params: { webhook_endpoint: {
       name: "Ops hook", url: WEBHOOK_TEST_URL, events: %w[item.escalated], product_ids: [ "" ], active: false

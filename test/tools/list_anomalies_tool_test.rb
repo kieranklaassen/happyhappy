@@ -39,6 +39,13 @@ class ListAnomaliesToolTest < ActiveSupport::TestCase
     assert_equal [ praise.id ], call(polarity: "positive").structured_content["anomalies"].map { |anomaly| anomaly["id"] }
   end
 
+  test "filters by granularity" do
+    daily = create_anomaly!(granularity: "day", metric: "volume", dimension: nil)
+
+    assert_equal [ daily.id ], call(granularity: "day").structured_content["anomalies"].map { |anomaly| anomaly["id"] }
+    assert_equal [ @active.id ], call(granularity: "hour").structured_content["anomalies"].map { |anomaly| anomaly["id"] }
+  end
+
   test "an unknown product or status is a tool error" do
     assert call(product: "nope").error?
     assert_equal "Invalid filter status: must be one of active, ended, all", call(status: "open").content.first[:text]

@@ -75,4 +75,43 @@ class Slack::IncidentMessageTest < ActiveSupport::TestCase
     assert_includes rendered, "Resolved* by Ana &lt;b&gt;: IMAP sync fixed"
     assert payload[:text].start_with?("Resolved: Cora incident")
   end
+
+  test "without sources or customers behind it those sections are left out" do
+    @anomaly.update!(item_ids: [])
+
+    payload = render
+    rendered = JSON.generate(payload[:blocks])
+
+    assert_includes rendered, "*What spiked*"
+    assert_not_includes rendered, "*Sources*"
+    assert_not_includes rendered, "*Customers behind it*"
+    assert actions(payload)
+  end
+
+  test "lists the first six anomalies and counts the rest" do
+    Category.where.not(id: categories(:bug).id).order(:id).first(5).push(categories(:bug)).each_with_index do |category, index|
+      create_anomaly!(incident: @incident, dimension: category.id.to_s, z_score: 20 + index)
+    end
+
+    spiked = render[:blocks].filter_map { |block| block.dig(:text, :text) }.find { |text| text.start_with?("*What spiked*") }
+
+    assert_not_includes spiked, "Message volume"
+    assert_equal 6, spiked.scan("• ").size
+    assert_equal "…and 1 more", spiked.lines.last
+  end
+
+  test "a spike where nothing was expected says usually none" do
+    @anomaly.update!(expected: 0.02)
+
+    assert_includes JSON.generate(render[:blocks]), "Message volume across all sources: 42, usually none (high)"
+  end
+
+  test "a customer behind it whose messages all turned out to be the team's is linked without quoting the team" do
+    items(:angry_slack).messages.update_all(author_role: "team")
+
+    rendered = JSON.generate(render[:blocks])
+
+    assert_includes rendered, "/items/#{items(:angry_slack).id}"
+    assert_not_includes rendered, "Still nothing. Anyone from Every here?"
+  end
 end

@@ -293,4 +293,125 @@ class Anomalies::DetectTest < ActiveSupport::TestCase
 
     assert_empty bug_anomalies
   end
+
+  test "a spike after a resolved one extends its own row and leaves the resolved row alone" do
+    hourly_baseline!
+    burst!(8)
+    detect
+    resolved = bug_anomalies.sole
+    Incidents::Resolve.call(incident: resolved.incident, actor_name: "Ana")
+    burst!(30, ending: @now + 2.hours)
+    detect(now: @now + 2.hours)
+    fresh = bug_anomalies.where(resolved_at: nil).sole
+
+    burst!(59, ending: @now + 3.hours)
+    assert_no_difference -> { bug_anomalies.count } do
+      detect(now: @now + 3.hours)
+    end
+
+    assert_equal [ @now + 1.hour, @now + 3.hours ], [ fresh.reload.window_start, fresh.window_end ]
+    assert_predicate fresh, :active?
+    assert_predicate resolved.reload, :ended?
+    assert_equal [ @now, 8.0 ], [ resolved.window_end, resolved.actual ]
+  end
+
+  test "rescanning the hours of an ended spike neither reopens nor repeats it" do
+    hourly_baseline!
+    burst!(8)
+    detect
+    detect(now: @now + 1.hour)
+    anomaly = bug_anomalies.sole
+    assert_predicate anomaly, :ended?
+
+    assert_no_difference -> { DetectedAnomaly.count } do
+      assert_empty detect(now: @now + 2.hours)
+    end
+
+    anomaly.reload
+    assert_predicate anomaly, :ended?
+    assert_equal [ @now, @now + 1.hour ], [ anomaly.window_end, anomaly.ended_at ]
+  end
+
+  test "severity grows with the distance from the baseline" do
+    busy_baseline!
+    { 10 => "low", 11 => "medium", 30 => "high" }.each do |count, severity|
+      DetectedAnomaly.transaction(requires_new: true) do
+        burst!(count)
+        detect
+
+        assert_equal severity, volume_anomaly.severity, "#{count} messages over a baseline of 5 to 7"
+        raise ActiveRecord::Rollback
+      end
+    end
+  end
+
+  test "a share spikes only when it rises enough above its baseline, however steady the baseline is" do
+    busy_baseline!
+    burst!(1)
+    9.times { |index| customer_message!(at: @now - 50.minutes + index.minutes, category: categories(:other)) }
+    detect
+    assert_not DetectedAnomaly.exists?(metric: "complaint_share")
+
+    burst!(10, ending: @now + 1.hour)
+    detect(now: @now + 1.hour)
+    share = DetectedAnomaly.find_by!(metric: "complaint_share", source: nil)
+    assert_equal [ 1.0, "high" ], [ share.actual, share.severity ]
+  end
+
+  test "a spike that runs from history into the active window comes alive and alerts" do
+    Setting.current.update!(anomaly_active_days: 1)
+    endpoint = create_webhook_endpoint(events: [ DetectedAnomaly::WEBHOOK_EVENT ])
+    midday = @now.beginning_of_day + 12.hours
+    first_day = midday.beginning_of_day - 2.days
+    steady_series!(ending: first_day, step: 1.day, windows: 20, category: categories(:other))
+    burst!(10, ending: first_day + 2.hours)
+    burst!(20, ending: first_day + 1.day + 2.hours)
+
+    created = detect(now: midday, granularity: "day")
+
+    anomaly = bug_anomalies.sole
+    assert_equal [ first_day, first_day + 2.days ], [ anomaly.window_start, anomaly.window_end ]
+    assert_predicate anomaly, :active?
+    assert_not anomaly.historical?
+    assert_nil anomaly.ended_at
+    assert_equal 1, created.count(anomaly)
+    assert_equal 1, endpoint.deliveries.where("json_extract(payload, '$.anomaly.id') = ?", anomaly.id).count
+  end
+
+  test "a share spike whose series goes silent is ended as stale" do
+    busy_baseline!
+    burst!(10)
+    detect
+    share = DetectedAnomaly.find_by!(metric: "complaint_share", source: nil)
+    assert_predicate share, :active?
+
+    detect(now: @now + 2.hours)
+    assert_predicate share.reload, :active?, "a silent hour says nothing about a share"
+
+    detect(now: @now + 4.hours)
+    assert_predicate share.reload, :ended?
+    assert_equal @now + 4.hours, share.ended_at
+  end
+
+  test "a share spike that is already stale when first found is recorded without a webhook" do
+    endpoint = create_webhook_endpoint(events: [ DetectedAnomaly::WEBHOOK_EVENT ])
+    busy_baseline!
+    burst!(10)
+
+    detect(now: @now + 4.hours)
+
+    assert_predicate DetectedAnomaly.find_by!(metric: "complaint_share", source: nil), :ended?
+    assert_equal 0, endpoint.deliveries.count
+  end
+
+  private
+
+  # Enough messages an hour for shares to have a baseline.
+  def busy_baseline!
+    steady_series!(ending: @now - 1.hour, step: 1.hour, windows: 12, per_window: [ 5, 7 ], category: categories(:other))
+  end
+
+  def volume_anomaly
+    DetectedAnomaly.find_by!(product: products(:cora), source: nil, metric: "volume")
+  end
 end

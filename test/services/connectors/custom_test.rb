@@ -69,4 +69,11 @@ class Connectors::CustomTest < ActiveSupport::TestCase
     assert_in_delta 0.3, labels[:category][:probabilities]["other"]
     assert_in_delta 0.4, labels[:anger][:probability]
   end
+
+  test "labels report nothing for a question the classifier left unanswered" do
+    labels = Connectors::Custom.labels(FakeClassifier.answers.except("product"))
+
+    assert_nil labels[:product]
+    assert_equal "bug", labels[:category][:value]
+  end
 end

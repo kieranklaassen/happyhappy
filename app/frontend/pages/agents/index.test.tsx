@@ -1,10 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { type ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AgentsIndex, { type AgentRow } from './index'
 
 const post = vi.fn()
 const patch = vi.fn()
+const flash: { notice?: string } = {}
 const form = {
   data: { name: '' },
   errors: {} as Record<string, string>,
@@ -16,7 +17,7 @@ const form = {
 
 vi.mock('@inertiajs/react', () => ({
   Head: () => null,
-  usePage: () => ({ url: '/agents', props: { flash: {} } }),
+  usePage: () => ({ url: '/agents', props: { flash } }),
   useForm: () => form,
   router: { patch: (...args: unknown[]) => patch(...args) },
   Link: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
@@ -46,7 +47,9 @@ describe('Agents page', () => {
     post.mockClear()
     patch.mockClear()
     form.errors = {}
+    delete flash.notice
   })
+  afterEach(() => vi.restoreAllMocks())
 
   it('lists agents with their status and offers revoke only for active ones', () => {
     render(<AgentsIndex agents={agents} new_token={null} />)
@@ -102,5 +105,22 @@ describe('Agents page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
 
     expect(patch).toHaveBeenCalledWith('/agents/1/revoke')
+  })
+
+  it('keeps the agent when revoking is not confirmed', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(<AgentsIndex agents={agents} new_token={null} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+
+    expect(window.confirm).toHaveBeenCalledWith('Revoke Cursor? It will be cut off immediately.')
+    expect(patch).not.toHaveBeenCalled()
+  })
+
+  it('shows the notice left by the last action', () => {
+    flash.notice = 'Cursor can no longer connect.'
+    render(<AgentsIndex agents={agents} new_token={null} />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('Cursor can no longer connect.')
   })
 })

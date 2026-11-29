@@ -25,6 +25,13 @@ class CategoriesControllerTest < ActionDispatch::IntegrationTest
     assert_includes Category.active, category
   end
 
+  test "create keeps a position it was given" do
+    post categories_path, params: { category: { name: "security", position: "2" } }
+
+    assert_redirected_to categories_path
+    assert_equal 2, Category.find_by!(name: "security").position
+  end
+
   test "a duplicate category name shows a validation error" do
     assert_no_difference -> { Category.count } do
       post categories_path, params: { category: { name: "bug" } }

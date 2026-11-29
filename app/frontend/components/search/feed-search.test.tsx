@@ -6,12 +6,14 @@ import FeedSearch, { ENCODING_RELOAD_MS, SEARCH_DEBOUNCE_MS } from './feed-searc
 const get = vi.fn()
 const post = vi.fn()
 const reload = vi.fn()
+const on = vi.fn()
 
 vi.mock('@inertiajs/react', () => ({
   router: {
     get: (...args: unknown[]) => get(...args),
     post: (...args: unknown[]) => post(...args),
     reload: (...args: unknown[]) => reload(...args),
+    on: (...args: unknown[]) => on(...args),
   },
 }))
 
@@ -226,6 +228,26 @@ describe('FeedSearch', () => {
       wait()
       expect(reload).toHaveBeenCalledTimes(1)
     })
+
+    it('holds back background visits, and only those, until the POST finishes', () => {
+      const stop = vi.fn()
+      on.mockReturnValue(stop)
+      render(<FeedSearch search={search()} filterQuery={{}} />)
+      expect(on).not.toHaveBeenCalled()
+
+      pressEnter()
+      expect(on).toHaveBeenCalledTimes(1)
+      const [name, allows] = on.mock.calls[0]
+      expect(name).toBe('before')
+      expect(allows({ detail: { visit: { async: true } } })).toBe(false)
+      expect(allows({ detail: { visit: { async: false } } })).toBe(true)
+      expect(stop).not.toHaveBeenCalled()
+
+      // Success, error, and cancel all end in onFinish.
+      act(() => visits[0].onFinish?.())
+      expect(stop).toHaveBeenCalledTimes(1)
+      expect(on).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('invites a Smart search when keyword results are thin', () => {
@@ -234,5 +256,39 @@ describe('FeedSearch', () => {
     fireEvent.click(screen.getByRole('button', { name: /Jev read the feed for “angry Cora billing this week”/ }))
 
     expect(post).toHaveBeenCalledWith('/items/search', expect.objectContaining({ q: 'angry Cora billing this week' }), expect.anything())
+  })
+
+  it('invites a Smart search when no keyword matched', () => {
+    render(<FeedSearch search={search({ invite_row: { query: 'angry Cora billing', reason: 'empty' } })} filterQuery={{}} />)
+
+    expect(screen.getByRole('button', { name: /^No keyword matches\. Press Enter/ })).toBeInTheDocument()
+  })
+
+  it('Enter in a blank box starts nothing', () => {
+    render(<FeedSearch search={null} filterQuery={{}} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '   ' } })
+    fireEvent.submit(screen.getByRole('search'))
+
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('Enter has nothing to cancel once the keystroke search has finished', () => {
+    const cancel = vi.fn()
+    get.mockImplementation(
+      (_url: string, _data: unknown, options: { onCancelToken?: (token: { cancel: () => void }) => void; onFinish?: () => void }) => {
+        options.onCancelToken?.({ cancel })
+        options.onFinish?.()
+      },
+    )
+    render(<FeedSearch search={null} filterQuery={{}} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'needs action' } })
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS))
+    expect(get).toHaveBeenCalledTimes(1)
+    fireEvent.submit(screen.getByRole('search'))
+
+    expect(cancel).not.toHaveBeenCalled()
+    expect(post).toHaveBeenCalledTimes(1)
   })
 })

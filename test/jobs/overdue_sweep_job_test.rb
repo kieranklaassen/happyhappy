@@ -68,6 +68,24 @@ class OverdueSweepJobTest < ActiveJob::TestCase
     assert_equal [ @item.id ], Item.where(overdue: true).pluck(:id)
   end
 
+  test "a report that lands between the scan and the flag keeps the item from being marked overdue" do
+    @item.update!(claimed_at: 5.hours.ago)
+    reported = false
+    report = lambda do |event|
+      next if reported || event.payload[:name] != "Item Load"
+
+      reported = true
+      Agents::Report.call(agent: agents(:cursor), item: Item.find(@item.id), summary: "On it", status: "in_progress")
+    end
+
+    ActiveSupport::Notifications.subscribed(report, "sql.active_record") { OverdueSweepJob.perform_now }
+
+    assert reported
+    assert @item.reload.status_in_progress?
+    assert_not @item.overdue?
+    assert_empty @item.events.where(kind: "overdue")
+  end
+
   test "a report after the flag clears it" do
     @item.update!(claimed_at: 5.hours.ago)
     OverdueSweepJob.perform_now

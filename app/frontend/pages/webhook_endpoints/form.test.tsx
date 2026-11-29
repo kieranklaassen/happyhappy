@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ReactNode, useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,7 @@ import type { WebhookEvent } from '../../lib/webhooks'
 import WebhookEndpointForm from './form'
 
 const submissions: { method: string; url: string; payload: unknown }[] = []
+let errors: Record<string, string[]> = {}
 
 vi.mock('@inertiajs/react', () => ({
   Head: () => null,
@@ -20,7 +21,7 @@ vi.mock('@inertiajs/react', () => ({
     let transformer = (value: T): unknown => value
     return {
       data,
-      errors: {},
+      errors,
       processing: false,
       setData: (key: keyof T, value: unknown) => setDataState((current) => ({ ...current, [key]: value })),
       transform: (fn: (value: T) => unknown) => {
@@ -46,6 +47,7 @@ const options = {
 describe('Webhook endpoint form', () => {
   beforeEach(() => {
     submissions.length = 0
+    errors = {}
   })
 
   it('submits a new endpoint with its events and filters', async () => {
@@ -71,6 +73,7 @@ describe('Webhook endpoint form', () => {
     await user.click(screen.getByLabelText('Escalated'))
     await user.click(screen.getByLabelText('Item classified'))
     await user.click(screen.getByLabelText('Spiral'))
+    await user.click(screen.getByLabelText('bug'))
     await user.click(screen.getByLabelText('complaint'))
     await user.click(screen.getByRole('button', { name: 'Create endpoint' }))
 
@@ -85,7 +88,7 @@ describe('Webhook endpoint form', () => {
             active: true,
             events: ['item.escalated'],
             product_ids: [2],
-            category_ids: [],
+            category_ids: [5],
             sentiments: ['complaint'],
           },
         },
@@ -142,5 +145,31 @@ describe('Webhook endpoint form', () => {
       url: '/webhook_endpoints/3',
       payload: { webhook_endpoint: { active: false, product_ids: [1] } },
     })
+  })
+
+  it('shows what the server refused next to the fields it refused', () => {
+    errors = { url: ['must be an https URL'], events: ["can't be blank"], sentiments: ['include unknown sentiments: cross'] }
+    render(
+      <WebhookEndpointForm
+        endpoint={{
+          id: null,
+          name: null,
+          url: 'http://bot.example.com',
+          active: true,
+          events: [],
+          product_ids: [],
+          category_ids: [],
+          sentiments: [],
+        }}
+        {...options}
+      />,
+    )
+
+    expect(screen.getAllByRole('alert')).toHaveLength(3)
+    expect(screen.getByText('URL must be an https URL')).toBeInTheDocument()
+    expect(within(screen.getByRole('group', { name: 'Events' })).getByRole('alert')).toHaveTextContent("Events can't be blank")
+    expect(within(screen.getByRole('group', { name: 'Sentiments' })).getByRole('alert')).toHaveTextContent(
+      'Sentiments include unknown sentiments: cross',
+    )
   })
 })
