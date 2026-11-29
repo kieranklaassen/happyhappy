@@ -127,9 +127,6 @@ export default function FeedSearch({ search, filterQuery }: Props) {
     router.get('/items', { ...filterQuery, q: search.query, removed: [...search.removed, chip.key] }, VISIT)
   }
 
-  const pending = search?.encoding_status === 'pending'
-  const invite = search?.invite_row && search.invite_row.reason !== 'encoding_pending' && !search.run_id ? search.invite_row : null
-
   return (
     <section aria-label="Search the feed" className="flex flex-col gap-2">
       <form role="search" onSubmit={startSmart} className="flex gap-2">
@@ -151,35 +148,7 @@ export default function FeedSearch({ search, filterQuery }: Props) {
         </button>
       </form>
 
-      {search && (search.chips.length > 0 || pending) && (
-        <ul aria-label="How your search was read" className="flex flex-wrap items-center gap-2 text-sm">
-          {search.chips.map((chip) => (
-            <li
-              key={chip.key}
-              data-relaxed={chip.relaxed ? 'true' : undefined}
-              className={`inline-flex items-center gap-1 rounded-full py-0.5 pr-1 pl-2.5 ${chip.relaxed ? RELAXED_CHIP_STYLE : CHIP_STYLES[chip.kind]}`}
-            >
-              <span title={chipTitle(chip)}>
-                {chip.name}
-                {chip.relaxed && <span className="sr-only"> (relaxed)</span>}
-              </span>
-              <button
-                type="button"
-                onClick={() => removeChip(chip)}
-                aria-label={`Remove ${chip.name}${chip.relaxed ? ' (relaxed)' : ''}`}
-                className="rounded-full px-1.5 leading-5 opacity-70 hover:opacity-100"
-              >
-                ×
-              </button>
-            </li>
-          ))}
-          {pending && (
-            <li role="status" className="text-gray-500">
-              Reading your search…
-            </li>
-          )}
-        </ul>
-      )}
+      {search && <ChipList search={search} onRemove={removeChip} />}
 
       {search?.relaxed_notice && (
         <p role="status" className="text-sm text-gray-500">
@@ -187,16 +156,63 @@ export default function FeedSearch({ search, filterQuery }: Props) {
         </p>
       )}
 
-      {invite && (
-        <button
-          type="button"
-          onClick={() => startSmart()}
-          className="self-start rounded border border-dashed border-gray-300 px-3 py-1.5 text-left text-sm text-gray-700 hover:bg-gray-50"
-        >
-          {invite.reason === 'empty' ? 'No keyword matches. ' : 'Only a few matches. '}
-          Press Enter to have Jev read the feed for “{search?.query}”.
-        </button>
-      )}
+      {search && <SmartInvite search={search} onAccept={() => startSmart()} />}
     </section>
+  )
+}
+
+function ChipList({ search, onRemove }: { search: SearchProps; onRemove: (chip: SearchChip) => void }) {
+  const pending = search.encoding_status === 'pending'
+  if (search.chips.length === 0 && !pending) return null
+
+  return (
+    <ul aria-label="How your search was read" className="flex flex-wrap items-center gap-2 text-sm">
+      {search.chips.map((chip) => (
+        <Chip key={chip.key} chip={chip} onRemove={() => onRemove(chip)} />
+      ))}
+      {pending && (
+        <li role="status" className="text-gray-500">
+          Reading your search…
+        </li>
+      )}
+    </ul>
+  )
+}
+
+function Chip({ chip, onRemove }: { chip: SearchChip; onRemove: () => void }) {
+  return (
+    <li
+      data-relaxed={chip.relaxed ? 'true' : undefined}
+      className={`inline-flex items-center gap-1 rounded-full py-0.5 pr-1 pl-2.5 ${chip.relaxed ? RELAXED_CHIP_STYLE : CHIP_STYLES[chip.kind]}`}
+    >
+      <span title={chipTitle(chip)}>
+        {chip.name}
+        {chip.relaxed && <span className="sr-only"> (relaxed)</span>}
+      </span>
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Remove ${chip.name}${chip.relaxed ? ' (relaxed)' : ''}`}
+        className="rounded-full px-1.5 leading-5 opacity-70 hover:opacity-100"
+      >
+        ×
+      </button>
+    </li>
+  )
+}
+
+function SmartInvite({ search, onAccept }: { search: SearchProps; onAccept: () => void }) {
+  const invite = search.invite_row
+  if (!invite || invite.reason === 'encoding_pending' || search.run_id) return null
+
+  return (
+    <button
+      type="button"
+      onClick={onAccept}
+      className="self-start rounded border border-dashed border-gray-300 px-3 py-1.5 text-left text-sm text-gray-700 hover:bg-gray-50"
+    >
+      {invite.reason === 'empty' ? 'No keyword matches. ' : 'Only a few matches. '}
+      Press Enter to have Jev read the feed for “{search.query}”.
+    </button>
   )
 }

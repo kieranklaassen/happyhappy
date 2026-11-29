@@ -264,6 +264,41 @@ describe('FeedSearch', () => {
     expect(screen.getByRole('button', { name: /^No keyword matches\. Press Enter/ })).toBeInTheDocument()
   })
 
+  it.each<[string, Partial<SearchProps>]>([
+    ['the query is still being read', { invite_row: { query: 'angry Cora billing', reason: 'encoding_pending' } }],
+    ['a Smart run is on the page', { invite_row: { query: 'angry Cora billing', reason: 'weak' }, run_id: 'run-1' }],
+  ])('does not invite a Smart search while %s', (_name, overrides) => {
+    render(<FeedSearch search={search(overrides)} filterQuery={{}} />)
+
+    expect(screen.queryByRole('button', { name: /Jev read the feed/ })).not.toBeInTheDocument()
+  })
+
+  it('lists the chips ahead of the reading note, and drops the list when it has neither', () => {
+    const { rerender } = render(<FeedSearch search={search({ encoding_status: 'pending' })} filterQuery={{}} />)
+
+    const list = screen.getByRole('list', { name: 'How your search was read' })
+    expect([...list.children].map((item) => item.textContent)).toEqual(['Anger×', 'Product: cora×', 'This week×', 'Reading your search…'])
+
+    rerender(<FeedSearch search={search({ chips: [] })} filterQuery={{}} />)
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it('keeps focus on a chip and on the invite when the results reload', () => {
+    const invite_row = { query: 'angry Cora billing', reason: 'weak' } as const
+    const { rerender } = render(<FeedSearch search={search({ encoding_status: 'pending', invite_row })} filterQuery={{}} />)
+    const reloaded = search({ invite_row, chips: search().chips.slice(1), relaxed_notice: 'Showing results without it.' })
+    const remove = screen.getByRole('button', { name: 'Remove This week' })
+    const invite = screen.getByRole('button', { name: /^Only a few matches\. Press Enter/ })
+
+    remove.focus()
+    rerender(<FeedSearch search={reloaded} filterQuery={{}} />)
+    expect(remove).toHaveFocus()
+
+    invite.focus()
+    rerender(<FeedSearch search={search({ invite_row, chips: [] })} filterQuery={{}} />)
+    expect(invite).toHaveFocus()
+  })
+
   it('Enter in a blank box starts nothing', () => {
     render(<FeedSearch search={null} filterQuery={{}} />)
 
