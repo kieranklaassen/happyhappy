@@ -60,6 +60,25 @@ class Items::IngestTest < ActiveSupport::TestCase
     assert_equal reply_time, second.item.reload.last_message_at
   end
 
+  test "an item keeps its first customer's author fields and its first permalink" do
+    ingest(external_id: "m-1", thread_key: "t-1", author_handle: "ana", author_name: "Ana",
+      author_email: "ana@example.com")
+    item = ingest(external_id: "m-2", thread_key: "t-1", author_handle: "bo", author_name: "Bo",
+      author_email: "bo@example.com").item.reload
+
+    assert_equal [ "ana", "Ana", "ana@example.com" ], [ item.author_handle, item.author_name, item.author_email ]
+    assert_equal "https://discord.com/channels/1/2/m-1", item.permalink
+  end
+
+  test "a source's default product is not given to an existing item without one" do
+    item = ingest(external_id: "m-1", thread_key: "t-1").item
+    item.update!(product: nil)
+
+    ingest(external_id: "m-2", thread_key: "t-1")
+
+    assert_nil item.reload.product
+  end
+
   test "an older message does not move last message at backwards" do
     first = ingest(external_id: "m-1", thread_key: "t-1", occurred_at: 1.minute.ago)
     latest = first.item.last_message_at
@@ -99,8 +118,14 @@ class Items::IngestTest < ActiveSupport::TestCase
   end
 
   test "a thread a team member opens takes its author from the first customer who replies" do
-    ingest(source: sources(:support_email), external_id: "<t-1@every.to>", thread_key: "<t-1@every.to>",
-      body: "New release is out", author_handle: "kieran@every.to", author_email: "kieran@every.to")
+    opened_at = 10.minutes.ago.change(usec: 0)
+    opened = ingest(source: sources(:support_email), external_id: "<t-1@every.to>", thread_key: "<t-1@every.to>",
+      body: "New release is out", occurred_at: opened_at, author_handle: "kieran@every.to",
+      author_name: "Kieran", author_email: "kieran@every.to").item.reload
+    assert_equal opened_at, opened.last_message_at
+    assert_equal "https://discord.com/channels/1/2/<t-1@every.to>", opened.permalink
+    assert_equal [ nil, nil, nil ], [ opened.author_handle, opened.author_name, opened.author_email ]
+
     result = ingest(source: sources(:support_email), external_id: "<t-2@example.com>", thread_key: "<t-1@every.to>",
       body: "It broke my drafts", author_handle: "ana@example.com", author_email: "ana@example.com")
 
@@ -306,13 +331,14 @@ class Items::IngestTest < ActiveSupport::TestCase
   end
 
   def inbound_message(external_id:, thread_key:, body: "Spiral is great", occurred_at: Time.current,
-    author_handle: "writer", author_email: nil)
+    author_handle: "writer", author_name: nil, author_email: nil)
     Items::InboundMessage.new(
       external_id: external_id,
       thread_key: thread_key,
       body: body,
       occurred_at: occurred_at,
       author_handle: author_handle,
+      author_name: author_name,
       author_email: author_email,
       permalink: "https://discord.com/channels/1/2/#{external_id}",
       raw_payload: { "id" => external_id }
