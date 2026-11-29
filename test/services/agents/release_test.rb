@@ -56,6 +56,24 @@ class Agents::ReleaseTest < ActiveSupport::TestCase
     assert_equal :not_holder, Agents::Release.call(item: items(:angry_slack), actor: users(:one)).error
   end
 
+  test "a release that loses the race to a reassignment and another agent's claim leaves that claim alone" do
+    rival = lambda do
+      Agents::Release.call(item: Item.find(@item.id), actor: users(:one))
+      Agents::Claim.call(agent: agents(:baby_agent), item: Item.find(@item.id))
+    end
+    rivals = [ rival ]
+    @item.define_singleton_method(:reload) do |*options|
+      super(*options).tap { rivals.pop&.call }
+    end
+
+    result = Agents::Release.call(item: @item, actor: @cursor)
+
+    assert_equal :not_holder, result.error
+    assert_equal agents(:baby_agent), @item.reload.claimed_by_agent
+    assert @item.status_claimed?
+    assert_empty @item.events.where(kind: "released")
+  end
+
   test "a revoked agent cannot release" do
     @cursor.revoke!
 
