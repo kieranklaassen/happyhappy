@@ -57,23 +57,39 @@ module Slack
       Item.sentiments.keys.map { |sentiment| "#{sentiment.humanize}: #{counts.fetch(sentiment, 0)}" }.join("  |  ")
     end
 
+    # One line per product with items, most items first, then the products with none.
     def products_text
-      totals = items.group(:product_id).count
-      complaints = items.complaint.group(:product_id).count
-      praise = items.praise.group(:product_id).count
-      act_now = items.merge(Item.needing_attention).where(actionability_band: "act_now").group(:product_id).count
-      names = Product.where(id: totals.keys.compact).pluck(:id, :name).to_h
+      totals = count_by_product(items)
+      complaints = count_by_product(items.complaint)
+      praise = count_by_product(items.praise)
+      act_now = count_by_product(items.merge(Item.needing_attention).where(actionability_band: "act_now"))
+      busy_ids = totals.keys.compact
+      names = Product.where(id: busy_ids).pluck(:id, :name).to_h
 
-      lines = totals.sort_by { |id, count| [ -count, names[id].to_s ] }.map do |id, count|
-        parts = [ pluralize(count, "item") ]
-        parts << pluralize(complaints[id], "complaint") if complaints[id]
-        parts << "#{praise[id]} praise" if praise[id]
-        parts << "#{act_now[id]} act now" if act_now[id]
-        "*#{escape(names[id] || "No product")}*: #{parts.join(" · ")}"
+      lines = totals.sort_by { |id, total| [ -total, names[id].to_s ] }.map do |id, total|
+        product_line(names[id], total:, complaints: complaints[id], praise: praise[id], act_now: act_now[id])
       end
-      quiet = Product.active.where.not(id: totals.keys.compact).order(:name).pluck(:name)
-      lines << "Quiet: #{quiet.map { |name| escape(name) }.join(", ")}" if quiet.any?
-      lines.join("\n")
+      [ *lines, quiet_products_line(busy_ids) ].compact.join("\n")
+    end
+
+    # A product with no matching items has no entry, so looking it up gives nil, never zero.
+    def count_by_product(scope)
+      scope.group(:product_id).count
+    end
+
+    def product_line(name, total:, complaints:, praise:, act_now:)
+      counts = [
+        pluralize(total, "item"),
+        (pluralize(complaints, "complaint") if complaints),
+        ("#{praise} praise" if praise),
+        ("#{act_now} act now" if act_now)
+      ].compact
+      "*#{escape(name || "No product")}*: #{counts.join(" · ")}"
+    end
+
+    def quiet_products_line(busy_ids)
+      names = Product.active.where.not(id: busy_ids).order(:name).pluck(:name)
+      "Quiet: #{names.map { |name| escape(name) }.join(", ")}" if names.any?
     end
 
     # The customers who most need someone at Every, act-now first, as of posting:
