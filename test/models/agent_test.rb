@@ -12,6 +12,14 @@ class AgentTest < ActiveSupport::TestCase
     assert_includes Agent.active, agents(:cursor)
   end
 
+  test "revoking a revoked agent keeps the first revocation time" do
+    agent = agents(:revoked)
+
+    assert_no_changes -> { agent.reload.revoked_at } do
+      agent.revoke!
+    end
+  end
+
   test "browser_for creates one browser agent per person and reuses it" do
     user = users(:every_ana)
 

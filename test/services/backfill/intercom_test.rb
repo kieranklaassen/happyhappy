@@ -64,6 +64,15 @@ class Backfill::IntercomTest < ActiveSupport::TestCase
     assert_equal [ 7.0 ], @sleeps
   end
 
+  test "a 429 with no reset time waits the default pause" do
+    stub_request(:get, "#{API}/me")
+      .to_return({ status: 429 }, { status: 200, body: { app: { id_code: "abc123" } }.to_json })
+
+    Backfill::Intercom.call(since: @since, token: "test-token", sleeper: ->(seconds) { @sleeps << seconds })
+
+    assert_equal [ Backfill::HttpClient::DEFAULT_RETRY_SECONDS ], @sleeps
+  end
+
   test "a request that times out or gets a 5xx is retried" do
     stub_request(:get, "#{API}/conversations/c1").to_timeout
       .then.to_return(status: 502)
@@ -95,6 +104,18 @@ class Backfill::IntercomTest < ActiveSupport::TestCase
     Backfill::Intercom.call(since: @since, token: "test-token", progress: ->(count) { reported << count })
 
     assert_equal [ 100 ], reported
+  end
+
+  test "a run without a progress callback scans past the first hundred conversations" do
+    ids = 101.times.map { |index| { "id" => "bulk-#{index}" } }
+    stub_search(nil, { "conversations" => ids, "pages" => { "next" => nil } })
+    stub_request(:get, %r{#{API}/conversations/bulk-\d+})
+      .to_return(status: 200, body: conversation("bulk", created_at: 200.days.ago, parts_at: [ 200.days.ago, 200.days.ago ]).to_json)
+
+    backfill = Backfill::Intercom.new(since: @since, token: "test-token")
+    backfill.call
+
+    assert_equal 101, backfill.conversations
   end
 
   test "refuses to run without an access token" do

@@ -31,6 +31,15 @@ class Webhooks::SlackControllerTest < ActionDispatch::IntegrationTest
     assert_equal 2, item.messages.count
   end
 
+  test "a signed event of another type is acknowledged and starts nothing" do
+    assert_no_enqueued_jobs do
+      post_event slack_payload("message_event", type: "app_rate_limited")
+    end
+
+    assert_response :ok
+    assert_empty response.body
+  end
+
   test "a bad signature returns 401 and stores nothing" do
     body = slack_payload("message_event").to_json
 

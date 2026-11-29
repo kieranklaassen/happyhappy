@@ -57,6 +57,16 @@ class Slack::AnomalyAlertMessageTest < ActiveSupport::TestCase
     end
   end
 
+  test "an item only the team has written on is linked without quoting the team" do
+    item = items(:angry_slack)
+    item.messages.update_all(author_role: "team")
+
+    customers = Slack::AnomalyAlertMessage.new(create_anomaly!(item_ids: [ item.id ])).to_h[:blocks].second.dig(:text, :text)
+
+    assert_includes customers, "/items/#{item.id}|ana_customer>"
+    item.messages.each { |message| assert_not_includes customers, message.body }
+  end
+
   test "Customers behind it caps at EXAMPLE_COUNT, orders by actionability, and quotes the latest customer message skipping team replies" do
     now = Time.current
     low = add_item(handle: "low_priority", actionability: 0.15, body: "Minor annoyance", at: now - 40.minutes)

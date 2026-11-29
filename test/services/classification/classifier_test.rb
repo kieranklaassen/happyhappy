@@ -69,6 +69,19 @@ class Classification::ClassifierTest < ActiveSupport::TestCase
     refute request_body["questions"].key?("team_author")
   end
 
+  test "leaves out what a source is usually about when it has no default product" do
+    request_body = nil
+    stub_request(:post, ENDPOINT).to_return do |request|
+      request_body = JSON.parse(request.body)
+      { status: 200, headers: { "Content-Type" => "application/json" },
+        body: file_fixture("typesafe/systemone_angry_cora.json").read }
+    end
+
+    Classification::Classifier.new.call(items(:claimed_intercom).messages.first)
+
+    assert_equal({ "kind" => "intercom", "name" => "Intercom support inbox" }, request_body.dig("state", "source"))
+  end
+
   test "a provider failure raises a RubyLLM error for the job to retry" do
     stub_request(:post, ENDPOINT).to_return(
       status: 500,
