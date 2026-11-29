@@ -57,7 +57,6 @@ module Slack
       Item.sentiments.keys.map { |sentiment| "#{sentiment.humanize}: #{counts.fetch(sentiment, 0)}" }.join("  |  ")
     end
 
-    # One line per product with items, most items first, then the products with none.
     def products_text
       totals = count_by_product(items)
       complaints = count_by_product(items.complaint)
