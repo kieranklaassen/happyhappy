@@ -104,9 +104,9 @@ class Anomalies::SeriesTest < ActiveSupport::TestCase
   test "an unknown mood becomes its own mood share" do
     customer_message!(at: @last + 1.minute, author: "ana")
     original = Mood.method(:for)
-    Mood.define_singleton_method(:for) { |**| "relieved" }
+    Mood.define_singleton_method(:for) { |**| "bemused" }
 
-    assert_in_delta 1.0, line("mood_share", dimension: "relieved").points.last.value
+    assert_in_delta 1.0, line("mood_share", dimension: "bemused").points.last.value
     assert_in_delta 0.0, line("mood_share", dimension: "beaming").points.last.value
   ensure
     Mood.define_singleton_method(:for, original)
@@ -149,8 +149,8 @@ class Anomalies::SeriesTest < ActiveSupport::TestCase
   end
 
   test "lines come product first, then per source, each in metric order with categories by id" do
-    customer_message!(at: @last + 1.minute, category: categories(:praise))
-    customer_message!(at: @last + 2.minutes, category: categories(:bug), source: sources(:intercom_inbox))
+    customer_message!(at: @last + 1.minute, category: categories(:bug))
+    customer_message!(at: @last + 2.minutes, category: categories(:praise), source: sources(:intercom_inbox))
 
     all = lines
     assert_equal [ nil, sources(:slack_community).id, sources(:intercom_inbox).id ], all.map(&:source_id).uniq
@@ -162,17 +162,16 @@ class Anomalies::SeriesTest < ActiveSupport::TestCase
 
   test "item ids are unique, newest first, and angriest first for anger" do
     older = customer_message!(at: @last + 1.minute, sentiment: "complaint", anger: 0.5, category: categories(:bug), author: "ana")
-    newer = customer_message!(at: @last + 2.minutes, sentiment: "complaint", anger: 0.45, category: categories(:bug), author: "bo")
-    cy = customer_message!(at: @last + 3.minutes, sentiment: "complaint", anger: 0.44, category: categories(:other), author: "cy")
+    newer = customer_message!(at: @last + 2.minutes, sentiment: "complaint", anger: 0.7, category: categories(:bug), author: "bo")
+    cy = customer_message!(at: @last + 3.minutes, sentiment: "complaint", anger: Mood::GRUMPY_ANGER, category: categories(:bug), author: "cy")
     follow_up!(older, at: @last + 4.minutes, anger: 0.6)
 
-    ids = [ older.item_id, newer.item_id ]
-    assert_equal ids, line("category_volume", dimension: categories(:bug).id.to_s).points.last.item_ids
-    assert_equal 3, line("category_volume", dimension: categories(:bug).id.to_s).points.last.value
-    assert_equal ids, line("mean_anger").points.last.item_ids
-    assert_equal 4, line("mean_anger").points.last.count
-    assert_equal [ older.item_id, cy.item_id, newer.item_id ], line("volume").points.last.item_ids
-    assert_equal [ older.item_id, cy.item_id, newer.item_id ], line("complaint_share").points.last.item_ids
+    newest_first = [ older.item_id, cy.item_id, newer.item_id ]
+    bugs = line("category_volume", dimension: categories(:bug).id.to_s).points.last
+    assert_equal [ 4, newest_first ], [ bugs.value, bugs.item_ids ]
+    assert_equal newest_first, line("volume").points.last.item_ids
+    assert_equal newest_first, line("complaint_share").points.last.item_ids
+    assert_equal [ newer.item_id, older.item_id, cy.item_id ], line("mean_anger").points.last.item_ids
   end
 
   test "furious follows the product's own escalation threshold, else the setting's" do
