@@ -179,10 +179,10 @@ class Anomalies::SeriesTest < ActiveSupport::TestCase
     furious = -> { line("mood_share", dimension: "furious").points.last.value }
 
     products(:cora).update!(escalation_threshold: nil)
-    Setting.current.update!(escalation_threshold: 0.6)
-    assert_equal 0.0, furious.call
-    products(:cora).update!(escalation_threshold: 0.4)
+    Setting.current.update!(escalation_threshold: 0.4)
     assert_equal 1.0, furious.call
+    products(:cora).update!(escalation_threshold: 0.6)
+    assert_equal 0.0, furious.call
   end
 
   test "an unclassified message counts for volume and category but never for sentiment, anger, or mood" do
