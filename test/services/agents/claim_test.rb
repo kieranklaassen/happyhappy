@@ -44,6 +44,21 @@ class Agents::ClaimTest < ActiveSupport::TestCase
     assert_equal @cursor, @item.reload.claimed_by_agent
   end
 
+  test "a claim that loses to one released before the answer is still refused as taken" do
+    Agents::Claim.call(agent: @cursor, item: @item)
+    release = -> { Agents::Release.call(item: Item.find(@item.id), actor: @cursor) }
+    @item.define_singleton_method(:reload) do |*options|
+      release.call
+      super(*options)
+    end
+
+    result = Agents::Claim.call(agent: @baby, item: @item)
+
+    assert_equal :taken, result.error
+    assert_equal "Item #{@item.id} is already claimed by another agent.", result.message
+    assert_nil @item.claimed_by_agent
+  end
+
   test "two concurrent claims on one item leave exactly one winner" do
     gate = Concurrent::CyclicBarrier.new(2)
     results = [ @cursor, @baby ].map do |agent|

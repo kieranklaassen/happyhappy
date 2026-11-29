@@ -13,7 +13,11 @@ class Webhooks::SlackInteractionsControllerTest < ActionDispatch::IntegrationTes
   end
 
   def post_interaction(payload, secret: SIGNING_SECRET, timestamp: Time.current.to_i)
-    body = URI.encode_www_form(payload: payload.to_json)
+    post_form({ payload: payload.to_json }, secret: secret, timestamp: timestamp)
+  end
+
+  def post_form(fields, secret: SIGNING_SECRET, timestamp: Time.current.to_i)
+    body = URI.encode_www_form(fields)
     headers = slack_signature_headers(body, secret: secret, timestamp: timestamp)
       .merge("Content-Type" => "application/x-www-form-urlencoded")
     with_slack_env do
@@ -70,5 +74,20 @@ class Webhooks::SlackInteractionsControllerTest < ActionDispatch::IntegrationTes
     assert_response :ok
 
     assert_predicate @incident.reload, :open?
+  end
+
+  test "a signed interaction of another type is acknowledged and resolves nothing" do
+    post_interaction(click_payload.merge(type: "view_submission"))
+
+    assert_response :ok
+    assert_predicate @incident.reload, :open?
+  end
+
+  test "a signed request with no payload or one that is not JSON is a bad request" do
+    post_form({ other: "field" })
+    assert_response :bad_request
+
+    post_form({ payload: "{not json" })
+    assert_response :bad_request
   end
 end

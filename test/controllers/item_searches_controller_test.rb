@@ -157,4 +157,10 @@ class ItemSearchesControllerTest < ActionDispatch::IntegrationTest
     post item_search_path, params: { q: "cora", status: [ "lost" ] }
     assert_redirected_to items_path(q: "cora")
   end
+
+  test "Enter on a query with nothing to search for returns to the feed with its filters and no run" do
+    post item_search_path, params: { q: "?!", status: [ "new" ] }
+
+    assert_redirected_to items_path(q: "?!", status: [ "new" ])
+  end
 end

@@ -164,6 +164,22 @@ class Backfill::DiscordMembersTest < ActiveSupport::TestCase
     assert_equal [ 1.5 ], @sleeps
   end
 
+  test "throttle falls back to default backoff when a 429 has no retry_after" do
+    stub_request(:get, "#{API}/guilds/#{GUILD}/members/#{USER}")
+      .to_return({ status: 429, body: "{}" }, { status: 200, body: { roles: [ "555" ] }.to_json })
+
+    assert_equal [ "555" ], build_members.roles_for(GUILD, USER)
+    assert_equal [ Backfill::HttpClient::DEFAULT_RETRY_SECONDS ], @sleeps
+  end
+
+  test "throttle does not pause when the last allowed request has no reset time" do
+    stub_request(:get, "#{API}/guilds/#{GUILD}/members/#{USER}")
+      .to_return(status: 200, body: { roles: [ "555" ] }.to_json, headers: { "x-ratelimit-remaining" => "0" })
+
+    assert_equal [ "555" ], build_members.roles_for(GUILD, USER)
+    assert_empty @sleeps
+  end
+
   private
 
   def build_members(token: "test-token", http: nil)
