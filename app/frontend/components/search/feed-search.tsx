@@ -43,77 +43,17 @@ interface Props {
 // read; removing one searches again without it.
 export default function FeedSearch({ search, filterQuery }: Props) {
   const [text, setText] = useState(search?.query ?? '')
-  const sent = useRef(search?.query ?? '')
-  const reloads = useRef(0)
-  const keystrokeTimer = useRef<number | undefined>(undefined)
-  const keystrokeVisit = useRef<{ cancel: () => void } | null>(null)
-  const encodingVisit = useRef<{ cancel: () => void } | null>(null)
   const [smartPosts, setSmartPosts] = useState(0)
-  const filters = JSON.stringify(filterQuery)
-
-  useEffect(() => {
-    if (text === sent.current) return
-    const timer = window.setTimeout(() => {
-      keystrokeTimer.current = undefined
-      if (text === sent.current) return
-      sent.current = text
-      const base = JSON.parse(filters) as Props['filterQuery']
-      router.get('/items', text.trim() ? { ...base, q: text } : base, {
-        ...VISIT,
-        replace: true,
-        onCancelToken: (token) => {
-          keystrokeVisit.current = token
-        },
-        onFinish: () => {
-          keystrokeVisit.current = null
-        },
-      })
-    }, SEARCH_DEBOUNCE_MS)
-    keystrokeTimer.current = timer
-    return () => window.clearTimeout(timer)
-  }, [text, filters])
-
-  // A keystroke visit carries no run_id, so the server would cancel the Smart run Enter starts.
-  function dropKeystrokeSearch() {
-    window.clearTimeout(keystrokeTimer.current)
-    keystrokeTimer.current = undefined
-    keystrokeVisit.current?.cancel()
-    keystrokeVisit.current = null
-  }
-
-  useEffect(() => {
-    reloads.current = 0
-  }, [search?.query])
-
-  // Background visits sent during a Smart POST carry no run_id, or an older one. One that lands after the
-  // redirect would put its URL back and hide the new run, so none starts until the POST's page is applied.
-  useEffect(() => {
-    if (smartPosts === 0) return
-    return router.on('before', ({ detail: { visit } }) => !visit.async)
-  }, [smartPosts])
-
-  // An encoding response that lands late would put back a URL without run_id and hide the run. The hold
-  // above would drop the reload without a retry, so none is scheduled while a Smart POST is open.
-  useEffect(() => {
-    if (smartPosts > 0 || search?.encoding_status !== 'pending' || reloads.current >= MAX_ENCODING_RELOADS) return
-    const timer = window.setTimeout(() => {
-      reloads.current += 1
-      router.reload({
-        only: ['items', 'search'],
-        onCancelToken: (token) => {
-          encodingVisit.current = token
-        },
-      })
-    }, ENCODING_RELOAD_MS)
-    return () => window.clearTimeout(timer)
-  }, [search, smartPosts])
+  const { markSent, dropKeystrokeSearch } = useKeystrokeSearch(text, filterQuery)
+  useHeldBackgroundVisits(smartPosts)
+  const cancelEncodingReload = useEncodingReloads(search, smartPosts)
 
   function startSmart(event?: FormEvent) {
     event?.preventDefault()
     if (!text.trim()) return
     dropKeystrokeSearch()
-    encodingVisit.current?.cancel()
-    sent.current = text
+    cancelEncodingReload()
+    markSent(text)
     const removed = search && search.query === text ? search.removed : []
     router.post('/items/search', { ...filterQuery, q: text, removed }, {
       ...VISIT,
@@ -159,6 +99,92 @@ export default function FeedSearch({ search, filterQuery }: Props) {
       {search && <SmartInvite search={search} onAccept={() => startSmart()} />}
     </section>
   )
+}
+
+interface CancelToken {
+  cancel: () => void
+}
+
+// Reloads the feed with the typed text once typing pauses. `markSent` records text that another visit
+// already searches for, so no keystroke search follows for it.
+function useKeystrokeSearch(text: string, filterQuery: Props['filterQuery']) {
+  const sent = useRef(text)
+  const timerRef = useRef<number | undefined>(undefined)
+  const visit = useRef<CancelToken | null>(null)
+  const filters = JSON.stringify(filterQuery)
+
+  useEffect(() => {
+    if (text === sent.current) return
+    const timer = window.setTimeout(() => {
+      timerRef.current = undefined
+      if (text === sent.current) return
+      sent.current = text
+      const base = JSON.parse(filters) as Props['filterQuery']
+      router.get('/items', text.trim() ? { ...base, q: text } : base, {
+        ...VISIT,
+        replace: true,
+        onCancelToken: (token) => {
+          visit.current = token
+        },
+        onFinish: () => {
+          visit.current = null
+        },
+      })
+    }, SEARCH_DEBOUNCE_MS)
+    timerRef.current = timer
+    return () => window.clearTimeout(timer)
+  }, [text, filters])
+
+  function markSent(query: string) {
+    sent.current = query
+  }
+
+  // A keystroke visit carries no run_id, so the server would cancel the Smart run Enter starts.
+  function dropKeystrokeSearch() {
+    window.clearTimeout(timerRef.current)
+    timerRef.current = undefined
+    visit.current?.cancel()
+    visit.current = null
+  }
+
+  return { markSent, dropKeystrokeSearch }
+}
+
+// Background visits sent during a Smart POST carry no run_id, or an older one. One that lands after the
+// redirect would put its URL back and hide the new run, so none starts until the POST's page is applied.
+function useHeldBackgroundVisits(smartPosts: number) {
+  useEffect(() => {
+    if (smartPosts === 0) return
+    return router.on('before', ({ detail: { visit } }) => !visit.async)
+  }, [smartPosts])
+}
+
+// Reloads the results while the query is being encoded, and returns a function that cancels the latest reload.
+function useEncodingReloads(search: SearchProps | null, smartPosts: number) {
+  const reloads = useRef(0)
+  const visit = useRef<CancelToken | null>(null)
+
+  useEffect(() => {
+    reloads.current = 0
+  }, [search?.query])
+
+  // An encoding response that lands late would put back a URL without run_id and hide the run. The hold
+  // above would drop the reload without a retry, so none is scheduled while a Smart POST is open.
+  useEffect(() => {
+    if (smartPosts > 0 || search?.encoding_status !== 'pending' || reloads.current >= MAX_ENCODING_RELOADS) return
+    const timer = window.setTimeout(() => {
+      reloads.current += 1
+      router.reload({
+        only: ['items', 'search'],
+        onCancelToken: (token) => {
+          visit.current = token
+        },
+      })
+    }, ENCODING_RELOAD_MS)
+    return () => window.clearTimeout(timer)
+  }, [search, smartPosts])
+
+  return () => visit.current?.cancel()
 }
 
 function ChipList({ search, onRemove }: { search: SearchProps; onRemove: (chip: SearchChip) => void }) {

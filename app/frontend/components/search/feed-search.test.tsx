@@ -66,6 +66,50 @@ describe('FeedSearch', () => {
     expect(get).toHaveBeenCalledWith('/items', { status: 'new' }, expect.anything())
   })
 
+  it('a filter that changes during the pause restarts it and is the one searched with', () => {
+    const { rerender } = render(<FeedSearch search={null} filterQuery={{ status: 'new' }} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'needs action' } })
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 1))
+    rerender(<FeedSearch search={null} filterQuery={{ status: 'done' }} />)
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 1))
+    expect(get).not.toHaveBeenCalled()
+
+    act(() => vi.advanceTimersByTime(1))
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(get).toHaveBeenCalledWith('/items', { status: 'done', q: 'needs action' }, expect.anything())
+  })
+
+  it('equal filters in a new object do not restart the pause', () => {
+    const { rerender } = render(<FeedSearch search={null} filterQuery={{ status: 'new' }} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'needs action' } })
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS - 1))
+    rerender(<FeedSearch search={null} filterQuery={{ status: 'new' }} />)
+    act(() => vi.advanceTimersByTime(1))
+
+    expect(get).toHaveBeenCalledTimes(1)
+  })
+
+  it('typing that ends on the text already searched sends nothing', () => {
+    render(<FeedSearch search={search({ query: 'billing' })} filterQuery={{}} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'billing now' } })
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'billing' } })
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS))
+
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('a keystroke search keeps the page state, scroll, and one history entry', () => {
+    render(<FeedSearch search={null} filterQuery={{}} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'billing' } })
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS))
+
+    expect(get.mock.calls[0][2]).toMatchObject({ preserveState: true, preserveScroll: true, replace: true })
+  })
+
   it('shows filter and boost chips, and removing one searches again without it', () => {
     render(<FeedSearch search={search({ removed: ['mood:grumpy'] })} filterQuery={{}} />)
 
@@ -137,6 +181,18 @@ describe('FeedSearch', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
+  it('filters that change after Enter do not search again for the text Enter sent', () => {
+    const { rerender } = render(<FeedSearch search={null} filterQuery={{ status: 'new' }} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'needs action' } })
+    fireEvent.submit(screen.getByRole('search'))
+    rerender(<FeedSearch search={null} filterQuery={{ status: 'done' }} />)
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS))
+
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(get).not.toHaveBeenCalled()
+  })
+
   it('Enter cancels a keystroke search still in flight so its response cannot land', () => {
     const cancel = vi.fn()
     get.mockImplementation((_url: string, _data: unknown, options: { onCancelToken?: (token: { cancel: () => void }) => void }) => {
@@ -162,6 +218,33 @@ describe('FeedSearch', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Reading your search')
     act(() => vi.advanceTimersByTime(ENCODING_RELOAD_MS))
     expect(reload).toHaveBeenCalledWith(expect.objectContaining({ only: ['items', 'search'] }))
+  })
+
+  it('stops reloading after ten tries, and a new query gets ten more', () => {
+    const pending = (query: string) => <FeedSearch search={search({ query, chips: [], encoding_status: 'pending' })} filterQuery={{}} />
+    const { rerender } = render(pending('billing'))
+    const reloadAndLand = (query: string) => {
+      act(() => vi.advanceTimersByTime(ENCODING_RELOAD_MS))
+      rerender(pending(query))
+    }
+
+    for (let tries = 0; tries < 12; tries++) reloadAndLand('billing')
+    expect(reload).toHaveBeenCalledTimes(10)
+
+    rerender(pending('refunds'))
+    for (let tries = 0; tries < 12; tries++) reloadAndLand('refunds')
+    expect(reload).toHaveBeenCalledTimes(20)
+  })
+
+  it('leaving the feed drops the waiting search and reload', () => {
+    const { unmount } = render(<FeedSearch search={search({ chips: [], encoding_status: 'pending' })} filterQuery={{}} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'needs action' } })
+    unmount()
+    act(() => vi.advanceTimersByTime(ENCODING_RELOAD_MS * 2))
+
+    expect(get).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
   })
 
   describe('Smart search while the query is still being read', () => {
