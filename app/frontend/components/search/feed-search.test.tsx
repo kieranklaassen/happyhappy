@@ -181,6 +181,18 @@ describe('FeedSearch', () => {
     expect(get).not.toHaveBeenCalled()
   })
 
+  it('filters that change after Enter do not search again for the text Enter sent', () => {
+    const { rerender } = render(<FeedSearch search={null} filterQuery={{ status: 'new' }} />)
+
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'needs action' } })
+    fireEvent.submit(screen.getByRole('search'))
+    rerender(<FeedSearch search={null} filterQuery={{ status: 'done' }} />)
+    act(() => vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS))
+
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(get).not.toHaveBeenCalled()
+  })
+
   it('Enter cancels a keystroke search still in flight so its response cannot land', () => {
     const cancel = vi.fn()
     get.mockImplementation((_url: string, _data: unknown, options: { onCancelToken?: (token: { cancel: () => void }) => void }) => {
