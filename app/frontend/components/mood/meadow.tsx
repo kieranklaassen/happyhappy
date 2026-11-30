@@ -51,12 +51,12 @@ export function loudest(characters: readonly MoodCharacter[]): MoodCharacter | n
 const BUBBLE_MARGIN = 8
 
 // Nudges a bubble sideways so it never spills out of its meadow.
-function useKeepInside<T extends HTMLElement>(active: boolean) {
+function useKeepInside<T extends HTMLElement>() {
   const ref = useRef<T>(null)
   useLayoutEffect(() => {
     const bubble = ref.current
     const meadow = bubble?.closest('section')
-    if (!active || !bubble || !meadow) return
+    if (!bubble || !meadow) return
     const place = () => {
       bubble.style.setProperty('--hh-nudge', '0px')
       const box = bubble.getBoundingClientRect()
@@ -68,7 +68,7 @@ function useKeepInside<T extends HTMLElement>(active: boolean) {
     place()
     window.addEventListener('resize', place)
     return () => window.removeEventListener('resize', place)
-  }, [active])
+  }, [])
   return ref
 }
 
@@ -105,12 +105,54 @@ function samePerson(before: PersonProps, after: PersonProps): boolean {
   )
 }
 
-const Person = memo(function Person({ character, productName, change, shout, drawn }: PersonProps) {
+function Bubble({ character }: { character: MoodCharacter }) {
+  const ref = useKeepInside<HTMLSpanElement>()
+  return (
+    <span ref={ref} className={`hh-bubble hh-hand hh-bubble--${character.mood}`} aria-hidden="true">
+      {shorten(character.excerpt)}
+    </span>
+  )
+}
+
+function Portrait({ character, change, drawn }: Pick<PersonProps, 'character' | 'change' | 'drawn'>) {
   const changed = change === 'changed'
   const event = change === 'arrived' ? 'hh-arrive' : changed ? 'hh-changed' : ''
-  const offset = (hashSeed(character.seed) % 5) * 5
+  return (
+    <span className={`relative block ${event}`}>
+      {changed && <span className="hh-splash" style={{ background: MOOD_COLORS[character.mood] }} aria-hidden="true" />}
+      {drawn ? (
+        <Character seed={character.seed} mood={character.mood} bandage={character.mended} idle />
+      ) : (
+        <span className="hh-unpainted block" aria-hidden="true" />
+      )}
+    </span>
+  )
+}
+
+function PersonCard({ character }: { character: MoodCharacter }) {
   const note = statusNote(character)
-  const bubbleRef = useKeepInside<HTMLSpanElement>(shout)
+  return (
+    <div className="hh-card">
+      <p className="hh-hand text-xl leading-none text-[#3E3542]">
+        {character.name}
+        <span className="ml-2 text-base text-[#3E3542]/60">is {moodBlurb(character.mood)}</span>
+      </p>
+      <p className="mt-1 text-xs text-[#3E3542]/60">
+        {character.handle ? `${character.handle} · ` : ''}
+        {sourceKindLabel(character.source_kind)} · {timeAgo(character.last_message_at)}
+        {character.threads > 1 ? ` · ${plural(character.threads, 'thread')}` : ''}
+      </p>
+      {character.excerpt && <blockquote className="mt-2 text-sm leading-snug text-[#3E3542]">“{character.excerpt}”</blockquote>}
+      {note && <p className="mt-2 text-xs font-medium text-[#6E9F86]">{note}</p>}
+      <Link href={`/items/${character.item_id}`} className="mt-3 inline-block text-sm font-semibold text-[#3E3542] underline decoration-[#F28C8C] decoration-2 underline-offset-4">
+        Open in the feed
+      </Link>
+    </div>
+  )
+}
+
+const Person = memo(function Person({ character, productName, change, shout, drawn }: PersonProps) {
+  const offset = (hashSeed(character.seed) % 5) * 5
   const [open, setOpen] = useState(false)
 
   return (
@@ -127,41 +169,13 @@ const Person = memo(function Person({ character, productName, change, shout, dra
         className="relative block w-[76px] rounded-2xl text-left outline-none focus-visible:ring-2 focus-visible:ring-[#3E3542]/60 sm:w-[104px]"
         aria-label={describe(character, productName)}
       >
-        {shout && (
-          <span ref={bubbleRef} className={`hh-bubble hh-hand hh-bubble--${character.mood}`} aria-hidden="true">
-            {shorten(character.excerpt)}
-          </span>
-        )}
-        <span key={`${character.key}:${character.mood}`} className={`relative block ${event}`}>
-          {changed && <span className="hh-splash" style={{ background: MOOD_COLORS[character.mood] }} aria-hidden="true" />}
-          {drawn ? (
-            <Character seed={character.seed} mood={character.mood} bandage={character.mended} idle />
-          ) : (
-            <span className="hh-unpainted block" aria-hidden="true" />
-          )}
-        </span>
+        {shout && <Bubble character={character} />}
+        <Portrait key={`${character.key}:${character.mood}`} character={character} change={change} drawn={drawn} />
         <span className="hh-hand -mt-1 block truncate text-center text-[15px] leading-tight text-[#3E3542]/80" aria-hidden="true">
           {character.name}
         </span>
       </button>
-      {open && (
-        <div className="hh-card">
-          <p className="hh-hand text-xl leading-none text-[#3E3542]">
-            {character.name}
-            <span className="ml-2 text-base text-[#3E3542]/60">is {moodBlurb(character.mood)}</span>
-          </p>
-          <p className="mt-1 text-xs text-[#3E3542]/60">
-            {character.handle ? `${character.handle} · ` : ''}
-            {sourceKindLabel(character.source_kind)} · {timeAgo(character.last_message_at)}
-            {character.threads > 1 ? ` · ${plural(character.threads, 'thread')}` : ''}
-          </p>
-          {character.excerpt && <blockquote className="mt-2 text-sm leading-snug text-[#3E3542]">“{character.excerpt}”</blockquote>}
-          {note && <p className="mt-2 text-xs font-medium text-[#6E9F86]">{note}</p>}
-          <Link href={`/items/${character.item_id}`} className="mt-3 inline-block text-sm font-semibold text-[#3E3542] underline decoration-[#F28C8C] decoration-2 underline-offset-4">
-            Open in the feed
-          </Link>
-        </div>
-      )}
+      {open && <PersonCard character={character} />}
     </li>
   )
 }, samePerson)
@@ -229,6 +243,43 @@ function Hill({ wash, seed, rowBottom }: { wash: string; seed: string; rowBottom
   )
 }
 
+function Hills({ slug, bottoms }: { slug: string; bottoms: readonly number[] }) {
+  const wash = GROUND_WASHES[hashSeed(slug) % GROUND_WASHES.length]
+  if (bottoms.length === 0) return <Hill wash={wash} seed={slug} />
+  return bottoms.map((bottom, row) => <Hill key={bottom} wash={wash} seed={`${slug}-${row}`} rowBottom={bottom} />)
+}
+
+function CountLine({ group }: { group: MoodGroup }) {
+  const smiling = group.counts.beaming + group.counts.content + group.counts.relieved
+  const grumpy = group.counts.grumpy + group.counts.furious
+
+  return (
+    <p className="text-sm text-[#3E3542]/70">
+      {group.mood ? `${moodLabel(group.mood)} overall · ` : ''}
+      {smiling} smiling{group.counts.relieved > 0 ? ` (${group.counts.relieved} relieved)` : ''} · {group.counts.meh} meh · {grumpy} grumpy
+      {group.counts.pending > 0 ? ` · ${group.counts.pending} still reading` : ''}
+    </p>
+  )
+}
+
+function MeadowHeader({ group, headingId, productHref }: { group: MoodGroup; headingId: string; productHref: string }) {
+  return (
+    <header className="relative flex flex-wrap items-center gap-x-4 gap-y-1">
+      <Sky mood={group.mood} className="h-12 w-14 shrink-0" />
+      <h2 id={headingId} className="hh-hand text-3xl leading-none text-[#3E3542]">
+        {group.product ? group.product.name : 'Not sure which product'}
+        {group.product?.retired && <span className="ml-2 text-lg text-[#3E3542]/50">(retired)</span>}
+      </h2>
+      <CountLine group={group} />
+      {group.product && (
+        <Link href={productHref} className="ml-auto text-sm text-[#3E3542]/70 underline decoration-dotted underline-offset-4 hover:text-[#3E3542]">
+          Just {group.product.name}
+        </Link>
+      )}
+    </header>
+  )
+}
+
 export default function Meadow({
   group,
   history,
@@ -243,17 +294,14 @@ export default function Meadow({
   eager?: boolean
 }) {
   const name = group.product?.name ?? ''
-  const title = group.product ? group.product.name : 'Not sure which product'
-  const wash = GROUND_WASHES[hashSeed(group.product?.slug ?? 'none') % GROUND_WASHES.length]
+  const slug = group.product?.slug ?? 'none'
   const characters = [...group.characters].sort((a, b) => hashSeed(a.seed) - hashSeed(b.seed))
   const shouter = loudest(group.characters)
   const { listRef, bottoms } = useRowBottoms(characters.length)
   const meadowRef = useRef<HTMLElement>(null)
   const onScreen = useNearViewport(meadowRef, '120px', true)
   const drawn = useNearViewport(meadowRef, '800px', eager)
-  const headingId = `meadow-${group.product?.slug ?? 'none'}`
-  const smiling = group.counts.beaming + group.counts.content + group.counts.relieved
-  const grumpy = group.counts.grumpy + group.counts.furious
+  const headingId = `meadow-${slug}`
 
   return (
     <section
@@ -261,30 +309,10 @@ export default function Meadow({
       aria-labelledby={headingId}
       className={`hh-meadow ${onScreen ? '' : 'hh-offscreen'} relative min-w-0 grow basis-full rounded-[2rem] px-4 pb-5 pt-4 sm:px-6 ${group.characters.length >= WIDE_CROWD ? '' : 'lg:basis-[calc(50%-0.75rem)]'}`}
     >
-      <header className="relative flex flex-wrap items-center gap-x-4 gap-y-1">
-        <Sky mood={group.mood} className="h-12 w-14 shrink-0" />
-        <h2 id={headingId} className="hh-hand text-3xl leading-none text-[#3E3542]">
-          {title}
-          {group.product?.retired && <span className="ml-2 text-lg text-[#3E3542]/50">(retired)</span>}
-        </h2>
-        <p className="text-sm text-[#3E3542]/70">
-          {group.mood ? `${moodLabel(group.mood)} overall · ` : ''}
-          {smiling} smiling{group.counts.relieved > 0 ? ` (${group.counts.relieved} relieved)` : ''} · {group.counts.meh} meh · {grumpy} grumpy
-          {group.counts.pending > 0 ? ` · ${group.counts.pending} still reading` : ''}
-        </p>
-        {group.product && (
-          <Link href={productHref} className="ml-auto text-sm text-[#3E3542]/70 underline decoration-dotted underline-offset-4 hover:text-[#3E3542]">
-            Just {group.product.name}
-          </Link>
-        )}
-      </header>
+      <MeadowHeader group={group} headingId={headingId} productHref={productHref} />
       {aside && <div className="relative mt-2 flex justify-end">{aside}</div>}
       <div className="relative mt-1">
-        {bottoms.length === 0 ? (
-          <Hill wash={wash} seed={group.product?.slug ?? 'none'} />
-        ) : (
-          bottoms.map((bottom, row) => <Hill key={bottom} wash={wash} seed={`${group.product?.slug ?? 'none'}-${row}`} rowBottom={bottom} />)
-        )}
+        <Hills slug={slug} bottoms={bottoms} />
         <ul ref={listRef} className="relative flex flex-wrap items-end justify-center gap-x-1 gap-y-3 pb-1 sm:gap-x-3">
           {characters.map((character) => (
             <Person
