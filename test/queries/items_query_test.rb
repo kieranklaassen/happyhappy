@@ -135,4 +135,76 @@ class ItemsQueryTest < ActiveSupport::TestCase
     error = assert_raises(ItemsQuery::InvalidFilter) { ItemsQuery.new(anomaly: "spiky") }
     assert_equal :anomaly, error.filter
   end
+
+  test "every filter narrows the feed when combined with the others" do
+    item = items(:angry_slack)
+    item.update!(actionability: 0.9, actionability_band: "act_now", category: categories(:billing), status: "claimed",
+      needs_review: true, overdue: true, last_message_at: 2.hours.ago)
+    anomaly = create_anomaly!(item_ids: [ item.id ])
+    matching = { product: "cora", sentiment: "complaint", category: "billing", status: "claimed", source: item.source_id,
+      source_kind: "slack", actionability: "act_now", range: "24h", since: 3.hours.ago, until: 1.hour.ago,
+      needs_review: true, overdue: true, anomaly: anomaly.id, min_actionability: "0.5", sort: "actionability",
+      relevance: "relevant" }
+    assert_equal ItemsQuery::FILTERS.to_set, matching.keys.to_set
+    assert_equal [ item ], results(**matching)
+
+    { product: "spiral", sentiment: "praise", category: "none such", status: "new", source: "0", source_kind: "email",
+      actionability: "fyi", since: 1.hour.ago, until: 3.hours.ago, anomaly: "0", min_actionability: "0.95",
+      relevance: "not_relevant" }.each do |filter, value|
+      assert_empty results(**matching, filter => value), "#{filter} did not narrow the feed"
+    end
+
+    item.update!(needs_review: false)
+    assert_empty results(**matching)
+    item.update!(needs_review: true, overdue: false)
+    assert_empty results(**matching)
+    item.update!(overdue: true, last_message_at: 26.hours.ago)
+    assert_empty results(**matching, since: nil, until: nil)
+    assert_empty results(**matching, since: 30.hours.ago, until: nil), "the later of range and since applies"
+    assert_equal [ item ], results(**matching, range: nil, since: 30.hours.ago)
+  end
+
+  # Invalid values in the order they are reported, which is also the key order of `filters`.
+  INVALID_IN_REPORTING_ORDER = { sentiment: "furious", status: "open", source: "7x", source_kind: "fax",
+    actionability: "urgent", range: "1y", since: "yesterday", until: "tomorrow", needs_review: "maybe", overdue: "maybe",
+    anomaly: "spiky", min_actionability: "2", sort: "angriest", relevance: "some" }.freeze
+
+  test "with two invalid filters the one earlier in the reporting order is reported, whatever order they are given in" do
+    INVALID_IN_REPORTING_ORDER.to_a.combination(2) do |first, second|
+      error = assert_raises(ItemsQuery::InvalidFilter) { ItemsQuery.new(**[ second, first ].to_h) }
+      assert_equal first.first, error.filter, "given #{second.first} and #{first.first}"
+    end
+  end
+
+  test "an unknown filter is reported before an invalid value" do
+    error = assert_raises(ItemsQuery::InvalidFilter) { ItemsQuery.new(sentiment: "furious", colour: "red") }
+
+    assert_equal "colour: is not a filter", error.message
+  end
+
+  test "filters lists its keys in a fixed order, whatever order they are given in" do
+    valid = { product: "cora", sentiment: "complaint", category: "billing", status: "new", source: "1",
+      source_kind: "slack", actionability: "fyi", range: "7d", since: 2.days.ago, until: 1.day.ago, needs_review: true,
+      overdue: true, anomaly: "active", min_actionability: "0.5", sort: "recent", relevance: "all" }
+
+    assert_equal valid.keys, ItemsQuery.new(**valid.to_a.reverse.to_h).filters.keys
+  end
+
+  test "blank and false values are left out of filters" do
+    [ nil, "", "  ", [], false ].each do |blank|
+      scalars = ItemsQuery::FILTERS - %i[needs_review overdue]
+      scalars -= ItemsQuery::LIST_FILTERS if blank == false
+      assert_equal({ relevance: "relevant" }, ItemsQuery.new(**scalars.index_with { blank }).filters, blank.inspect)
+    end
+    [ nil, "", false, "false", "0" ].each do |off|
+      assert_equal({ relevance: "relevant" }, ItemsQuery.new(needs_review: off, overdue: off).filters, off.inspect)
+    end
+  end
+
+  test "a flag refuses a blank that is not empty text" do
+    [ "  ", [] ].each do |value|
+      error = assert_raises(ItemsQuery::InvalidFilter) { ItemsQuery.new(overdue: value) }
+      assert_equal "overdue: must be true or false", error.message
+    end
+  end
 end

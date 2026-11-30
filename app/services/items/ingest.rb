@@ -70,7 +70,7 @@ module Items
           author_role: author_role
         )
         item.record_event!(:arrived, message_id: message.id, source_id: @source.id, author_role: author_role, **backfill_data)
-        if !@backfill && author_role != "team" && REOPENING_STATUSES.include?(item.status)
+        if reopens?(item, message)
           item.change_status!(:new, at: message.created_at, reason: "customer_wrote_again", message_id: message.id)
         end
         @source.record_message_received!
@@ -87,29 +87,41 @@ module Items
         .find_by(external_id: @inbound.external_id)
     end
 
+    def reopens?(item, message)
+      !@backfill && !message.author_team? && REOPENING_STATUSES.include?(item.status)
+    end
+
     def backfill_data
       @backfill ? { backfill: true } : {}
     end
 
-    # The item's author is its first customer, and a team reply neither names the
-    # author nor counts as the customer's latest activity.
     def upsert_item(team:)
-      item = Item.find_or_initialize_by(source_kind: @source.kind, thread_key: @inbound.thread_key)
-      if item.new_record?
-        item.source = @source
-        item.product = @source.default_product
-      end
-      unless team
-        item.author_handle ||= @inbound.author_handle
-        item.author_name ||= @inbound.author_name
-        item.author_email ||= @inbound.author_email
-      end
+      item = find_or_build_item
       item.permalink ||= @inbound.permalink
-      if !team || item.last_message_at.nil?
-        item.last_message_at = [ item.last_message_at, @inbound.occurred_at ].compact.max
-      end
+      team ? apply_team_message(item) : apply_customer_message(item)
       item.save!
       item
+    end
+
+    def find_or_build_item
+      Item.find_or_initialize_by(source_kind: @source.kind, thread_key: @inbound.thread_key) do |new_item|
+        new_item.source = @source
+        new_item.product = @source.default_product
+      end
+    end
+
+    # The item's author is its first customer.
+    def apply_customer_message(item)
+      item.author_handle ||= @inbound.author_handle
+      item.author_name ||= @inbound.author_name
+      item.author_email ||= @inbound.author_email
+      item.last_message_at = [ item.last_message_at, @inbound.occurred_at ].compact.max
+    end
+
+    # A team reply neither names the author nor counts as the customer's latest
+    # activity; it only dates a thread the team opens.
+    def apply_team_message(item)
+      item.last_message_at ||= @inbound.occurred_at
     end
 
     # Two deliveries of the same message or thread can race past the lookups;

@@ -16,7 +16,22 @@ module Webhooks
     }.freeze
 
     def self.call(item_event)
-      new(item_event).call
+      # Imported history (Items::Ingest backfill) would replay months of events to every endpoint.
+      return [] if item_event.data["backfill"]
+
+      events = events_for(item_event)
+      return [] if events.empty?
+
+      endpoints = WebhookEndpoint.active.to_a
+      return [] if endpoints.empty?
+
+      # Claims, releases, and reports write the item with update_all, so the event's
+      # cached parent still holds the pre-event status and holder.
+      item = item_event.reload_item
+      events.flat_map do |event|
+        matching = endpoints.select { |endpoint| endpoint.subscribed?(event) && endpoint.matches?(item) }
+        deliver(event, matching, item_event: item_event) { Payload.for_event(item_event, event) }
+      end
     end
 
     # Anomalies and incidents are not item timeline events, so they fan out on their own when
@@ -24,23 +39,13 @@ module Webhooks
     def self.anomaly(anomaly)
       event = DetectedAnomaly::WEBHOOK_EVENT
       endpoints = WebhookEndpoint.active.select { |endpoint| endpoint.subscribed?(event) && endpoint.matches_anomaly?(anomaly) }
-      return [] if endpoints.empty?
-
-      payload = Payload.for_anomaly(anomaly)
-      endpoints.map do |endpoint|
-        endpoint.deliveries.create!(event: event, payload: payload).tap { |delivery| WebhookDeliveryJob.perform_later(delivery) }
-      end
+      deliver(event, endpoints) { Payload.for_anomaly(anomaly) }
     end
 
     def self.incident(incident)
       event = Incident::WEBHOOK_EVENT
       endpoints = WebhookEndpoint.active.select { |endpoint| endpoint.subscribed?(event) && endpoint.matches_incident?(incident) }
-      return [] if endpoints.empty?
-
-      payload = Payload.for_incident(incident)
-      endpoints.map do |endpoint|
-        endpoint.deliveries.create!(event: event, payload: payload).tap { |delivery| WebhookDeliveryJob.perform_later(delivery) }
-      end
+      deliver(event, endpoints) { Payload.for_incident(incident) }
     end
 
     def self.events_for(item_event)
@@ -52,38 +57,16 @@ module Webhooks
       events
     end
 
-    def initialize(item_event)
-      @item_event = item_event
-    end
-
-    def call
-      # Imported history (Items::Ingest backfill) would replay months of events to every endpoint.
-      return [] if @item_event.data["backfill"]
-
-      events = self.class.events_for(@item_event)
-      return [] if events.empty?
-
-      endpoints = WebhookEndpoint.active.to_a
+    # Yields for the payload only when there is an endpoint to send it to; every endpoint shares it.
+    def self.deliver(event, endpoints, item_event: nil)
       return [] if endpoints.empty?
 
-      # Claims, releases, and reports write the item with update_all, so the event's
-      # cached parent still holds the pre-event status and holder.
-      item = @item_event.reload_item
-      events.flat_map do |event|
-        matching = endpoints.select { |endpoint| endpoint.subscribed?(event) && endpoint.matches?(item) }
-        next [] if matching.empty?
-
-        payload = Payload.for_event(@item_event, event)
-        matching.map { |endpoint| enqueue(endpoint, event, payload) }
+      payload = yield
+      endpoints.map do |endpoint|
+        endpoint.deliveries.create!(item_event: item_event, event: event, payload: payload)
+          .tap { |delivery| WebhookDeliveryJob.perform_later(delivery) }
       end
     end
-
-    private
-
-    def enqueue(endpoint, event, payload)
-      delivery = endpoint.deliveries.create!(item_event: @item_event, event: event, payload: payload)
-      WebhookDeliveryJob.perform_later(delivery)
-      delivery
-    end
+    private_class_method :deliver
   end
 end

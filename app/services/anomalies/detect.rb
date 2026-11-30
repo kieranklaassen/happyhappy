@@ -27,6 +27,51 @@ module Anomalies
     MAX_Z = 99.0
     HOUR_ANCHOR = 15.minutes.to_i
 
+    # One line's recorded rows as its windows are scanned: `open` is the row the running spike extends,
+    # `quiet` the resolved row keeping the series silent. A new row for old history is open but not active.
+    LineState = Struct.new(:rows, :open, :quiet) do
+      def self.from(rows)
+        open = rows.select(&:active?).max_by(&:window_end)
+        quiet = rows.select(&:resolved?).max_by(&:window_end)
+        quiet = nil if quiet && open && open.window_end > quiet.window_end
+        new(rows, open, quiet)
+      end
+
+      def row_for(point)
+        overlapping = rows.find { |row| row.window_start < point.window_end && row.window_end > point.window_start }
+        overlapping || open || quiet
+      end
+
+      def opened(row)
+        rows << row
+        self.open = row
+      end
+    end
+    private_constant :LineState
+
+    # What one window is compared with: the anomaly gem's Gaussian detector trained on the windows before it.
+    Baseline = Data.define(:detector, :mean, :std, :threshold) do
+      def self.from(values, sensitivity:)
+        detector = ::Anomaly::Detector.new(values.map { |value| [ value, 0 ] }, eps: 1.0)
+        mean = detector.mean.first
+        std = detector.std.first
+        new(detector:, mean:, std:, threshold: detector.probability([ mean + sensitivity * std ]))
+      end
+
+      def lift(value)
+        value - mean
+      end
+
+      def unlikely?(value)
+        detector.anomaly?([ value ], threshold)
+      end
+
+      def z_score(value)
+        [ lift(value) / std, MAX_Z ].min
+      end
+    end
+    private_constant :Baseline
+
     def self.call(...)
       new(...).call
     end
@@ -81,55 +126,67 @@ module Anomalies
     end
 
     def process(line, rows)
-      open_row = rows.select(&:active?).max_by(&:window_end)
-      quiet_row = rows.select(&:resolved?).max_by(&:window_end)
-      quiet_row = nil if quiet_row && open_row && open_row.window_end > quiet_row.window_end
+      state = LineState.from(rows)
 
       (@scan_from...line.points.size).each do |index|
-        point = line.points[index]
         verdict = judge(line, index)
         next if verdict.nil?
 
         if verdict
-          overlapping = rows.find { |row| row.window_start < point.window_end && row.window_end > point.window_start }
-          target = overlapping || open_row || quiet_row
-          if target&.resolved?
-            extend_quietly(target, point) if target == quiet_row
-          elsif target && (target == open_row || target.active?)
-            extend_row(target, line, point, verdict)
-            open_row = target
-          elsif overlapping.nil?
-            open_row = create_row(line, point, verdict)
-            rows << open_row
-          end
+          record_spike(line, state, line.points[index], verdict)
         else
-          if open_row && point.window_end > open_row.window_end
-            open_row.end!(at: @now)
-            open_row = nil
-          end
-          quiet_row = nil if quiet_row && point.window_end > quiet_row.window_end
+          record_normal(state, line.points[index])
         end
       end
+    end
+
+    def record_spike(line, state, point, verdict)
+      row = state.row_for(point)
+      if row.nil?
+        state.opened(create_row(line, point, verdict))
+      elsif row.resolved?
+        extend_quietly(row, point) if row == state.quiet
+      elsif row == state.open || row.active?
+        extend_row(row, line, point, verdict)
+        state.open = row
+      end
+    end
+
+    def record_normal(state, point)
+      if state.open && point.window_end > state.open.window_end
+        state.open.end!(at: @now)
+        state.open = nil
+      end
+      state.quiet = nil if state.quiet && point.window_end > state.quiet.window_end
     end
 
     # nil when the window has too little data or baseline, false when normal, else the detection.
     def judge(line, index)
       point = line.points[index]
-      return false if line.count_metric? && point.value < @setting.anomaly_min_count
+      return false if quiet?(line, point)
       return nil unless enough?(line, point)
 
-      baseline = baseline_values(line, index)
-      return nil if baseline.size < @setting.anomaly_min_baseline_windows
+      values = baseline_values(line, index)
+      return nil unless enough_baseline?(values)
 
-      detector = ::Anomaly::Detector.new(baseline.map { |value| [ value, 0 ] }, eps: 1.0)
-      mean = detector.mean.first
-      std = detector.std.first
-      threshold = detector.probability([ mean + @setting.anomaly_sensitivity * std ])
-      lift = point.value - mean
-      return false unless lift >= MIN_LIFT[line.count_metric? ? :count : :ratio] && detector.anomaly?([ point.value ], threshold)
+      baseline = Baseline.from(values, sensitivity: @setting.anomaly_sensitivity)
+      return false unless spike?(line, point, baseline)
 
-      z = [ lift / std, MAX_Z ].min
-      { expected: mean, actual: point.value.to_f, z_score: z, level: level(z) }
+      z = baseline.z_score(point.value)
+      { expected: baseline.mean, actual: point.value.to_f, z_score: z, level: level(z) }
+    end
+
+    def quiet?(line, point)
+      line.count_metric? && point.value < @setting.anomaly_min_count
+    end
+
+    def enough_baseline?(values)
+      values.size >= @setting.anomaly_min_baseline_windows
+    end
+
+    def spike?(line, point, baseline)
+      min_lift = MIN_LIFT[line.count_metric? ? :count : :ratio]
+      baseline.lift(point.value) >= min_lift && baseline.unlikely?(point.value)
     end
 
     def enough?(line, point)

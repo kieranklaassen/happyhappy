@@ -114,9 +114,11 @@ export function toQuery(state: FormState): Record<string, string> {
   return query
 }
 
+type AppliedQuery = Record<string, string | string[]>
+
 // Links carry every filter the server applied, including ones the form cannot show.
-function appliedQuery(filters: FeedFilters): Record<string, string | string[]> {
-  const query: Record<string, string | string[]> = {}
+function appliedQuery(filters: FeedFilters): AppliedQuery {
+  const query: AppliedQuery = {}
   const relevantIsDefault = !filters.actionability?.includes('noise')
   for (const [key, value] of Object.entries(filters)) {
     if (key === 'sort' && value === 'recent') continue
@@ -125,6 +127,16 @@ function appliedQuery(filters: FeedFilters): Record<string, string | string[]> {
     else query[key] = value === true ? '1' : String(value)
   }
   return query
+}
+
+function pageHref(query: AppliedQuery, page: number) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (Array.isArray(value)) value.forEach((entry) => params.append(`${key}[]`, entry))
+    else params.append(key, value)
+  }
+  params.append('page', String(page))
+  return `/items?${params.toString()}`
 }
 
 function searchQuery(search: SearchProps): { q: string; removed?: string[] } {
@@ -267,6 +279,123 @@ function FilterCheckbox({ label, checked, onChange }: FilterCheckboxProps) {
   )
 }
 
+interface FilterFormProps {
+  form: FormState
+  options: FeedProps['options']
+  onChange: <K extends keyof FormState>(key: K, value: FormState[K]) => void
+  onSubmit: (event: FormEvent) => void
+}
+
+function FilterForm({ form, options, onChange, onSubmit }: FilterFormProps) {
+  return (
+    <form
+      onSubmit={onSubmit}
+      aria-label="Filter the feed"
+      className="flex flex-wrap items-end gap-3 rounded border border-gray-200 bg-white p-4"
+    >
+      {filterSelects(options).map((select) => (
+        <label key={select.key} className="flex flex-col gap-1 text-xs font-medium text-gray-700">
+          {select.label}
+          <select
+            className="rounded border border-gray-300 bg-white py-1.5 pr-8 pl-2 text-sm"
+            value={form[select.key]}
+            onChange={(e) => onChange(select.key, e.target.value)}
+          >
+            {select.options.map(({ value, label }) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+
+      <FilterCheckbox
+        label="Needs review"
+        checked={form.needs_review}
+        onChange={(checked) => onChange('needs_review', checked)}
+      />
+      <FilterCheckbox label="Overdue" checked={form.overdue} onChange={(checked) => onChange('overdue', checked)} />
+      <FilterCheckbox
+        label="In an active anomaly"
+        checked={form.anomaly !== ''}
+        onChange={(checked) => onChange('anomaly', checked ? 'active' : '')}
+      />
+
+      <div className="flex gap-2">
+        <button type="submit" className="rounded bg-gray-900 px-3 py-1.5 text-sm font-medium text-white">
+          Apply filters
+        </button>
+        <Link href="/items" className="rounded px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">
+          Clear
+        </Link>
+      </div>
+    </form>
+  )
+}
+
+function FeedResults({ items, search, error }: Pick<FeedProps, 'items' | 'search' | 'error'>) {
+  if (error) {
+    return (
+      <p role="alert" className="rounded bg-red-50 px-4 py-3 text-sm text-red-700">
+        {error}
+      </p>
+    )
+  }
+  if (items.length === 0) {
+    return (
+      <section aria-labelledby="empty-feed" className="rounded border border-dashed border-gray-300 p-8 text-center">
+        <h2 id="empty-feed" className="text-base font-semibold text-gray-900">
+          {search ? `Nothing in the feed matches “${search.query}”` : 'No items match these filters'}
+        </h2>
+        <p className="mt-1 text-sm text-gray-600">
+          {search
+            ? 'Press Enter to have Jev read the feed for it, remove a chip, or widen the filters.'
+            : 'Try a wider time range or clear the filters. New messages appear here once a source delivers them.'}
+        </p>
+      </section>
+    )
+  }
+
+  return (
+    <section aria-labelledby="feed-items">
+      <h2 id="feed-items" className={search ? 'mb-2 text-sm font-medium text-gray-700' : 'sr-only'}>
+        {search ? 'Best matches' : 'Items'}
+      </h2>
+      <ul className="rounded border border-gray-200 bg-white">
+        {items.map((item) => (
+          <ItemRow key={item.id} item={item} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Pagination({ pagination, query }: { pagination: FeedProps['pagination']; query: AppliedQuery }) {
+  const { page, prev_page, next_page } = pagination
+  if (!prev_page && !next_page) return null
+
+  return (
+    <nav aria-label="Pagination" className="flex items-center justify-between text-sm">
+      {prev_page ? (
+        <Link href={pageHref(query, prev_page)} className="text-blue-700 underline">
+          Newer
+        </Link>
+      ) : (
+        <span />
+      )}
+      <span className="text-gray-500">Page {page}</span>
+      {next_page ? (
+        <Link href={pageHref(query, next_page)} className="text-blue-700 underline">
+          Older
+        </Link>
+      ) : (
+        <span />
+      )}
+    </nav>
+  )
+}
+
 const LIVE_PROPS = ['items', 'anomalies']
 
 export default function ItemsIndex({ items, filters, pagination, options, anomalies, search, smart, error }: FeedProps) {
@@ -282,16 +411,6 @@ export default function ItemsIndex({ items, filters, pagination, options, anomal
   function submit(event: FormEvent) {
     event.preventDefault()
     router.get('/items', { ...toQuery(form), ...(search && searchQuery(search)) }, { preserveScroll: true })
-  }
-
-  function pageHref(page: number) {
-    const params = new URLSearchParams()
-    for (const [key, value] of Object.entries(query)) {
-      if (Array.isArray(value)) value.forEach((entry) => params.append(`${key}[]`, entry))
-      else params.append(key, value)
-    }
-    params.append('page', String(page))
-    return `/items?${params.toString()}`
   }
 
   return (
@@ -312,99 +431,13 @@ export default function ItemsIndex({ items, filters, pagination, options, anomal
 
         <FeedSearch search={search} filterQuery={query} />
 
-        <form
-          onSubmit={submit}
-          aria-label="Filter the feed"
-          className="flex flex-wrap items-end gap-3 rounded border border-gray-200 bg-white p-4"
-        >
-          {filterSelects(options).map((select) => (
-            <label key={select.key} className="flex flex-col gap-1 text-xs font-medium text-gray-700">
-              {select.label}
-              <select
-                className="rounded border border-gray-300 bg-white py-1.5 pr-8 pl-2 text-sm"
-                value={form[select.key]}
-                onChange={(e) => update(select.key, e.target.value)}
-              >
-                {select.options.map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
-
-          <FilterCheckbox
-            label="Needs review"
-            checked={form.needs_review}
-            onChange={(checked) => update('needs_review', checked)}
-          />
-          <FilterCheckbox label="Overdue" checked={form.overdue} onChange={(checked) => update('overdue', checked)} />
-          <FilterCheckbox
-            label="In an active anomaly"
-            checked={form.anomaly !== ''}
-            onChange={(checked) => update('anomaly', checked ? 'active' : '')}
-          />
-
-          <div className="flex gap-2">
-            <button type="submit" className="rounded bg-gray-900 px-3 py-1.5 text-sm font-medium text-white">
-              Apply filters
-            </button>
-            <Link href="/items" className="rounded px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-100">
-              Clear
-            </Link>
-          </div>
-        </form>
+        <FilterForm form={form} options={options} onChange={update} onSubmit={submit} />
 
         {smart && <SmartResults smart={smart} />}
 
-        {error ? (
-          <p role="alert" className="rounded bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-          </p>
-        ) : items.length === 0 ? (
-          <section aria-labelledby="empty-feed" className="rounded border border-dashed border-gray-300 p-8 text-center">
-            <h2 id="empty-feed" className="text-base font-semibold text-gray-900">
-              {search ? `Nothing in the feed matches “${search.query}”` : 'No items match these filters'}
-            </h2>
-            <p className="mt-1 text-sm text-gray-600">
-              {search
-                ? 'Press Enter to have Jev read the feed for it, remove a chip, or widen the filters.'
-                : 'Try a wider time range or clear the filters. New messages appear here once a source delivers them.'}
-            </p>
-          </section>
-        ) : (
-          <section aria-labelledby="feed-items">
-            <h2 id="feed-items" className={search ? 'mb-2 text-sm font-medium text-gray-700' : 'sr-only'}>
-              {search ? 'Best matches' : 'Items'}
-            </h2>
-            <ul className="rounded border border-gray-200 bg-white">
-              {items.map((item) => (
-                <ItemRow key={item.id} item={item} />
-              ))}
-            </ul>
-          </section>
-        )}
+        <FeedResults items={items} search={search} error={error} />
 
-        {(pagination.prev_page || pagination.next_page) && (
-          <nav aria-label="Pagination" className="flex items-center justify-between text-sm">
-            {pagination.prev_page ? (
-              <Link href={pageHref(pagination.prev_page)} className="text-blue-700 underline">
-                Newer
-              </Link>
-            ) : (
-              <span />
-            )}
-            <span className="text-gray-500">Page {pagination.page}</span>
-            {pagination.next_page ? (
-              <Link href={pageHref(pagination.next_page)} className="text-blue-700 underline">
-                Older
-              </Link>
-            ) : (
-              <span />
-            )}
-          </nav>
-        )}
+        <Pagination pagination={pagination} query={query} />
       </main>
     </>
   )

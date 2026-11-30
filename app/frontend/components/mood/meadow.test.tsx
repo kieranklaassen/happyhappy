@@ -421,3 +421,130 @@ describe('the aside', () => {
     expect(section.childElementCount).toBe(without + 1)
   })
 })
+
+describe('the heading of a meadow', () => {
+  const quiet = { beaming: 0, content: 0, relieved: 0, meh: 0, grumpy: 0, furious: 0, pending: 0 }
+
+  function header(overrides: Partial<MoodGroup>): HTMLElement {
+    const { container } = render(meadow([person({})], { group: { ...group([person({})]), ...overrides } }))
+    return container.querySelector('header') as HTMLElement
+  }
+
+  it.each<[string, Partial<MoodGroup>, string]>([
+    ['leaves out what there is none of', { mood: null, counts: quiet }, '0 smiling · 0 meh · 0 grumpy'],
+    [
+      'counts every mood',
+      { mood: 'content', counts: { beaming: 1, content: 2, relieved: 4, meh: 8, grumpy: 16, furious: 32, pending: 64 } },
+      'Content overall · 7 smiling (4 relieved) · 8 meh · 48 grumpy · 64 still reading',
+    ],
+  ])('%s in its count line', (_case, overrides, line) => {
+    expect(header(overrides).querySelector('p')?.textContent).toBe(line)
+  })
+
+  it('puts the sky, the title, the count line and the product link in that order', () => {
+    expect([...header({}).children].map((child) => child.tagName.toUpperCase())).toEqual(['SVG', 'H2', 'P', 'A'])
+  })
+
+  it('marks a retired product', () => {
+    expect(header({ product: { slug: 'cora', name: 'Cora', retired: true } }).querySelector('h2')?.textContent).toBe('Cora(retired)')
+  })
+
+  it('links nowhere when the product is not known', () => {
+    const unknown = header({ product: null })
+
+    expect(screen.getByRole('region', { name: 'Not sure which product' })).toContainElement(unknown)
+    expect(unknown.querySelector('a')).toBeNull()
+  })
+})
+
+describe('an opened card', () => {
+  it('leaves out the handle, the threads and the quote when there are none', () => {
+    render(meadow([person({ handle: null, threads: 1, excerpt: '' })]))
+
+    expect([...openCard('Ana').children].map((child) => child.textContent)).toEqual([
+      'Anais shrugging',
+      'Slack · just now',
+      'Open in the feed',
+    ])
+  })
+
+  it('tells who it is, where they wrote, what they said and what is being done', () => {
+    render(meadow([person({ threads: 2, status: 'claimed' })]))
+
+    expect([...openCard('Ana').children].map((child) => child.textContent)).toEqual([
+      'Anais shrugging',
+      '@ana · Slack · just now · 2 threads',
+      '“Hello there”',
+      'An agent has claimed this',
+      'Open in the feed',
+    ])
+  })
+})
+
+describe('a person', () => {
+  it('is painted on a new element when their mood changes, and otherwise keeps theirs', () => {
+    const { container, rerender } = render(meadow([person({})]))
+    const portrait = () => screen.getByRole('button', { name: /^Ana/ }).firstElementChild
+    const first = portrait()
+
+    rerender(meadow([person({ name: 'Anabel' })]))
+    expect(portrait()).toBe(first)
+
+    rerender(meadow([person({ name: 'Anabel', mood: 'content' })]))
+    expect(portrait()).not.toBe(first)
+    expect(container.querySelectorAll('button')).toHaveLength(1)
+  })
+})
+
+describe('the bubble of the loudest person', () => {
+  function edges(left: number, right: number): DOMRect {
+    return { left, right } as DOMRect
+  }
+
+  const loud = person({ key: 'l', seed: 'loud', name: 'Lou', mood: 'furious', anger: 0.9, excerpt: 'Broken!' })
+  let bubble: DOMRect
+
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.matches('.hh-bubble') ? bubble : edges(0, 300)
+    })
+  })
+
+  function nudge(): string | undefined {
+    return document.querySelector<HTMLElement>('.hh-bubble')?.style.getPropertyValue('--hh-nudge')
+  }
+
+  it.each([
+    ['past the left edge', edges(-12, 100), '20px'],
+    ['past the right edge', edges(200, 320), '-28px'],
+    ['inside', edges(50, 150), '0px'],
+  ])('stays in its meadow when it starts %s', (_case, start, moved) => {
+    bubble = start
+    render(meadow([loud]))
+
+    expect(nudge()).toBe(moved)
+  })
+
+  it('moves as the window resizes, for whoever is loudest by then', () => {
+    bubble = edges(50, 150)
+    const cheerful = person({ key: 'c', seed: 'cheer', name: 'Cher', mood: 'beaming', excerpt: 'Lovely' })
+    const { rerender } = render(meadow([loud, cheerful]))
+    rerender(meadow([cheerful]))
+
+    bubble = edges(-12, 100)
+    fireEvent(window, new Event('resize'))
+
+    expect(nudge()).toBe('20px')
+  })
+
+  it('stops following the window when they are no longer the loudest', () => {
+    bubble = edges(50, 150)
+    const { rerender } = render(meadow([loud]))
+    const listeners = vi.spyOn(window, 'removeEventListener')
+
+    rerender(meadow([{ ...loud, mood: 'meh' }]))
+
+    expect(nudge()).toBeUndefined()
+    expect(listeners.mock.calls.filter(([type]) => type === 'resize')).toHaveLength(1)
+  })
+})

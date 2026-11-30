@@ -70,6 +70,26 @@ class Slack::OverviewMessageTest < ActiveSupport::TestCase
     assert_includes rendered(payload), "*Cora*: 4 items · 4 complaints · 1 act now"
   end
 
+  test "by product lists the most items first, ties by name, leaving out zero counts, then the quiet products" do
+    2.times { |n| add_item(product: products(:sparkle), sentiment: "question", handle: "asking_#{n}") }
+    add_item(product: products(:cora), sentiment: "praise", handle: "cora_fan")
+    add_item(product: nil, sentiment: "complaint", actionability: 0.95, handle: "which_app")
+    Product.create!(name: "Monologue", slug: "monologue")
+
+    assert_equal <<~TEXT.chomp, section(overview.to_h, "*By product*")
+      *Sparkle*: 2 items
+      *No product*: 1 item · 1 complaint · 1 act now
+      *Cora*: 1 item · 1 praise
+      Quiet: Monologue, Spiral
+    TEXT
+  end
+
+  test "by product has no quiet line when every active product has items" do
+    %i[spiral sparkle cora].each { |name| add_item(product: products(name), sentiment: "question", handle: name.to_s) }
+
+    assert_equal "*Cora*: 1 item\n*Sparkle*: 1 item\n*Spiral*: 1 item", section(overview.to_h, "*By product*")
+  end
+
   test "the quote skips a reply that is only an email address" do
     item = add_item(product: products(:cora), sentiment: "complaint", actionability: 0.95, handle: nil, body: "I was charged but still see the paywall")
     item.messages.create!(source: item.source, external_id: SecureRandom.hex(8), body: "dana@example.com", occurred_at: @noon + 1.minute)
