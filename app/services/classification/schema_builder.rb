@@ -49,65 +49,89 @@ module Classification
 
     def call
       RubyLLM::Providers::TypeSafe::Schema.new do |s|
-        s.noul :relevant,
-          instructions: {
-            question: "Is this a customer writing about one of these products or their Every account?",
-            context: CONTEXT,
-            products: @products.map { |product| product_description(product) }
-          },
-          criteria: {
-            true => "Feedback, a problem, a question, a request (billing, refunds, discounts, cancelling, " \
-              "or account changes), or praise about one of the products or the customer's Every subscription.",
-            false => "Not a customer talking about the products: spam; sales, partnership, press, sponsorship, " \
-              "or job pitches; automated notifications or newsletters (Notion, Google Docs, calendar invites, " \
-              "auto-replies); or general AI and community chat that is not about one of the products."
-          }
-        s.choice :product,
-          instructions: { question: "Which product is this message about?", context: CONTEXT },
-          criteria: product_criteria
-        s.choice :category,
-          instructions: {
-            question: "Which category fits the customer's main point in this thread best?",
-            focus: "Classify the primary request, not every topic mentioned. A thank-you, a follow-up, or " \
-              "\"any update?\" takes the category of the request it follows up on; praise is only for a " \
-              "thread with no problem or request. A question about how to do something is how-to, not other.",
-            context: "`message` is the latest message and `earlier_in_thread` holds the thread before it; " \
-              "together they are the thread."
-          },
-          criteria: category_criteria
-        s.choice :sentiment,
-          instructions: {
-            question: "What is the customer's current sentiment, as of this message?",
-            focus: "When a message mixes tones, pick the one that drives it: a bug report wrapped in compliments " \
-              "is a complaint or a question. A bare \"ok\" or \"any update?\" keeps the stance of the " \
-              "customer's last substantive message.",
-            context: CONTEXT
-          },
-          criteria: SENTIMENTS
-        s.noul :anger,
-          instructions: { question: "Is the customer angry right now, as of this message?", context: CONTEXT },
-          criteria: {
-            true => "Clearly angry, furious, or fed up: hostile words, threats to dispute a charge or leave in " \
-              "anger, \"scam\", \"ridiculous\", or exasperated repeated chasing.",
-            false => "Calm, polite, disappointed, mildly annoyed, neutral, or happy. Asking for a refund or to " \
-              "cancel is not anger by itself, and anger earlier in the thread does not count once they are satisfied."
-          }
-        s.noul :actionable,
-          instructions: {
-            question: "Does this thread need someone at Every to act or reply now?",
-            context: "Judge the thread as it stands at `message`, the latest message; `earlier_in_thread` holds what came before."
-          },
-          criteria: {
-            true => "A customer is blocked by a bug, was charged wrongly, wants to cancel or get a refund, is angry, " \
-              "or is still waiting on an answer to a real question or request.",
-            false => "Nothing for Every to do: spam, pitches, automated mail, small talk, praise, plain thanks, " \
-              "an opinion with no ask, or a thread the customer says is resolved."
-          }
+        relevance_question(s)
+        product_question(s)
+        category_question(s)
+        sentiment_question(s)
+        anger_question(s)
+        actionable_question(s)
         author_role_question(s) if @ask_author_role
       end
     end
 
     private
+
+    def relevance_question(schema)
+      schema.noul :relevant,
+        instructions: {
+          question: "Is this a customer writing about one of these products or their Every account?",
+          context: CONTEXT,
+          products: @products.map { |product| product_description(product) }
+        },
+        criteria: {
+          true => "Feedback, a problem, a question, a request (billing, refunds, discounts, cancelling, " \
+            "or account changes), or praise about one of the products or the customer's Every subscription.",
+          false => "Not a customer talking about the products: spam; sales, partnership, press, sponsorship, " \
+            "or job pitches; automated notifications or newsletters (Notion, Google Docs, calendar invites, " \
+            "auto-replies); or general AI and community chat that is not about one of the products."
+        }
+    end
+
+    def product_question(schema)
+      schema.choice :product,
+        instructions: { question: "Which product is this message about?", context: CONTEXT },
+        criteria: product_criteria
+    end
+
+    def category_question(schema)
+      schema.choice :category,
+        instructions: {
+          question: "Which category fits the customer's main point in this thread best?",
+          focus: "Classify the primary request, not every topic mentioned. A thank-you, a follow-up, or " \
+            "\"any update?\" takes the category of the request it follows up on; praise is only for a " \
+            "thread with no problem or request. A question about how to do something is how-to, not other.",
+          context: "`message` is the latest message and `earlier_in_thread` holds the thread before it; " \
+            "together they are the thread."
+        },
+        criteria: category_criteria
+    end
+
+    def sentiment_question(schema)
+      schema.choice :sentiment,
+        instructions: {
+          question: "What is the customer's current sentiment, as of this message?",
+          focus: "When a message mixes tones, pick the one that drives it: a bug report wrapped in compliments " \
+            "is a complaint or a question. A bare \"ok\" or \"any update?\" keeps the stance of the " \
+            "customer's last substantive message.",
+          context: CONTEXT
+        },
+        criteria: SENTIMENTS
+    end
+
+    def anger_question(schema)
+      schema.noul :anger,
+        instructions: { question: "Is the customer angry right now, as of this message?", context: CONTEXT },
+        criteria: {
+          true => "Clearly angry, furious, or fed up: hostile words, threats to dispute a charge or leave in " \
+            "anger, \"scam\", \"ridiculous\", or exasperated repeated chasing.",
+          false => "Calm, polite, disappointed, mildly annoyed, neutral, or happy. Asking for a refund or to " \
+            "cancel is not anger by itself, and anger earlier in the thread does not count once they are satisfied."
+        }
+    end
+
+    def actionable_question(schema)
+      schema.noul :actionable,
+        instructions: {
+          question: "Does this thread need someone at Every to act or reply now?",
+          context: "Judge the thread as it stands at `message`, the latest message; `earlier_in_thread` holds what came before."
+        },
+        criteria: {
+          true => "A customer is blocked by a bug, was charged wrongly, wants to cancel or get a refund, is angry, " \
+            "or is still waiting on an answer to a real question or request.",
+          false => "Nothing for Every to do: spam, pitches, automated mail, small talk, praise, plain thanks, " \
+            "an opinion with no ask, or a thread the customer says is resolved."
+        }
+    end
 
     def author_role_question(schema)
       schema.noul :team_author,
