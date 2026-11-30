@@ -176,7 +176,6 @@ module Anomalies
       { expected: baseline.mean, actual: point.value.to_f, z_score: z, level: level(z) }
     end
 
-    # A count this low is normal, while a ratio of too few messages says nothing (enough?).
     def quiet?(line, point)
       line.count_metric? && point.value < @setting.anomaly_min_count
     end
