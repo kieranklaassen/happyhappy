@@ -49,6 +49,29 @@ module Anomalies
     end
     private_constant :LineState
 
+    # What one window is compared with: the anomaly gem's Gaussian detector trained on the windows before it.
+    Baseline = Data.define(:detector, :mean, :std, :threshold) do
+      def self.from(values, sensitivity:)
+        detector = ::Anomaly::Detector.new(values.map { |value| [ value, 0 ] }, eps: 1.0)
+        mean = detector.mean.first
+        std = detector.std.first
+        new(detector:, mean:, std:, threshold: detector.probability([ mean + sensitivity * std ]))
+      end
+
+      def lift(value)
+        value - mean
+      end
+
+      def unlikely?(value)
+        detector.anomaly?([ value ], threshold)
+      end
+
+      def z_score(value)
+        [ lift(value) / std, MAX_Z ].min
+      end
+    end
+    private_constant :Baseline
+
     def self.call(...)
       new(...).call
     end
@@ -140,21 +163,31 @@ module Anomalies
     # nil when the window has too little data or baseline, false when normal, else the detection.
     def judge(line, index)
       point = line.points[index]
-      return false if line.count_metric? && point.value < @setting.anomaly_min_count
+      return false if quiet?(line, point)
       return nil unless enough?(line, point)
 
-      baseline = baseline_values(line, index)
-      return nil if baseline.size < @setting.anomaly_min_baseline_windows
+      values = baseline_values(line, index)
+      return nil unless enough_baseline?(values)
 
-      detector = ::Anomaly::Detector.new(baseline.map { |value| [ value, 0 ] }, eps: 1.0)
-      mean = detector.mean.first
-      std = detector.std.first
-      threshold = detector.probability([ mean + @setting.anomaly_sensitivity * std ])
-      lift = point.value - mean
-      return false unless lift >= MIN_LIFT[line.count_metric? ? :count : :ratio] && detector.anomaly?([ point.value ], threshold)
+      baseline = Baseline.from(values, sensitivity: @setting.anomaly_sensitivity)
+      return false unless spike?(line, point, baseline)
 
-      z = [ lift / std, MAX_Z ].min
-      { expected: mean, actual: point.value.to_f, z_score: z, level: level(z) }
+      z = baseline.z_score(point.value)
+      { expected: baseline.mean, actual: point.value.to_f, z_score: z, level: level(z) }
+    end
+
+    # A count this low is normal, while a ratio of too few messages says nothing (enough?).
+    def quiet?(line, point)
+      line.count_metric? && point.value < @setting.anomaly_min_count
+    end
+
+    def enough_baseline?(values)
+      values.size >= @setting.anomaly_min_baseline_windows
+    end
+
+    def spike?(line, point, baseline)
+      min_lift = MIN_LIFT[line.count_metric? ? :count : :ratio]
+      baseline.lift(point.value) >= min_lift && baseline.unlikely?(point.value)
     end
 
     def enough?(line, point)
