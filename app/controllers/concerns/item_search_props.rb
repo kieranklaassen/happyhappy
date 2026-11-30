@@ -1,5 +1,4 @@
 # Hand-written props for a feed search (U25): the ranked items, the search chips, and the Smart run.
-# The methods that search are called from prop lambdas, so each runs only when Inertia asks for its prop.
 module ItemSearchProps
   extend ActiveSupport::Concern
   include ItemProps
@@ -41,7 +40,6 @@ module ItemSearchProps
     smart.slice(:run_id, :status, :reserved_slots, :paused, :pending, :collapsed, :no_strong_matches).merge(buckets: buckets)
   end
 
-  # One search for the request, shared by the items and the chips.
   def keystroke_result(query)
     @keystroke_result ||= FeedSearch.keystroke(params[:q], user: Current.user, filters: query.filters, suppressed: removed_chips)
   end
