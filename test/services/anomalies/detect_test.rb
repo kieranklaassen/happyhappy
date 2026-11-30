@@ -345,6 +345,32 @@ class Anomalies::DetectTest < ActiveSupport::TestCase
     end
   end
 
+  test "a spike records its baseline mean and how many standard deviations it lies above it" do
+    busy_baseline!
+    burst!(11)
+
+    detect
+
+    # Twelve hours of 5 or 7 messages: mean 6, sample standard deviation sqrt(12 / 11).
+    assert_in_delta 6.0, volume_anomaly.expected
+    assert_in_delta 11.0, volume_anomaly.actual
+    assert_in_delta 5 / Math.sqrt(12 / 11.0), volume_anomaly.z_score
+  end
+
+  test "a count over a flat baseline spikes at three messages above it, with the z-score capped" do
+    steady_series!(ending: @now - 1.hour, step: 1.hour, windows: 12, per_window: [ 5 ], category: categories(:other))
+    { 7 => nil, 8 => 99.0 }.each do |count, z_score|
+      DetectedAnomaly.transaction(requires_new: true) do
+        burst!(count)
+        detect
+
+        assert_equal [ z_score ].compact, DetectedAnomaly.where(product: products(:cora), source: nil, metric: "volume").pluck(:z_score),
+          "#{count} messages over a steady 5"
+        raise ActiveRecord::Rollback
+      end
+    end
+  end
+
   test "a share spikes only when it rises enough above its baseline, however steady the baseline is" do
     busy_baseline!
     burst!(1)
