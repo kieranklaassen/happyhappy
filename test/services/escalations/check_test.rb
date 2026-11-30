@@ -93,6 +93,14 @@ class Escalations::CheckTest < ActiveSupport::TestCase
     assert_empty item.escalations
   end
 
+  test "an item without a product posts nothing, even with a Settings channel" do
+    Setting.current.update!(slack_channel_id: "C0AGB2RKA6R")
+    item, message = classified_item(anger: 0.95, product: nil)
+
+    assert_no_enqueued_jobs(only: PostEscalationJob) { item.publish_classified(message) }
+    assert_empty item.escalations
+  end
+
   test "anger 0.79 under the default 0.8 threshold posts nothing" do
     item, message = classified_item(anger: 0.79)
 
@@ -131,6 +139,29 @@ class Escalations::CheckTest < ActiveSupport::TestCase
     assert_empty item.escalations
   end
 
+  test "an angry off-topic reply cannot escalate an item whose relevant anger is high" do
+    item, = classified_item(anger: 0.9)
+    off_topic = add_message(item, anger: 0.97, body: "This coffee machine is the worst")
+    off_topic.update!(classification_answers: { "relevant" => { "noul" => 0.1 } })
+
+    assert_no_enqueued_jobs(only: PostEscalationJob) { item.publish_classified(off_topic) }
+    assert_empty item.escalations
+  end
+
+  test "an item or a message without an anger probability never escalates" do
+    unscored_item, message = classified_item(anger: 0.9)
+    unscored_item.update!(anger_probability: nil)
+    item, = classified_item(anger: 0.9)
+    unscored_message = add_message(item, anger: nil, body: "Hello?")
+
+    assert_no_enqueued_jobs(only: PostEscalationJob) do
+      unscored_item.publish_classified(message)
+      item.publish_classified(unscored_message)
+    end
+    assert_empty unscored_item.escalations
+    assert_empty item.escalations
+  end
+
   test "a message older than 7 days never escalates" do
     item, message = classified_item(anger: 0.95, occurred_at: 8.days.ago)
 
@@ -153,6 +184,14 @@ class Escalations::CheckTest < ActiveSupport::TestCase
   test "an event without a message judges the customer's latest open message, not the angriest" do
     item, = classified_item(anger: 0.9)
     add_message(item, anger: 0.1, body: "Thanks, that fixed it!")
+
+    assert_no_enqueued_jobs(only: PostEscalationJob) { item.publish_classified }
+    assert_empty item.escalations
+  end
+
+  test "an event without a message and no scored customer message to judge posts nothing" do
+    item, message = classified_item(anger: 0.9)
+    message.update!(anger_probability: nil)
 
     assert_no_enqueued_jobs(only: PostEscalationJob) { item.publish_classified }
     assert_empty item.escalations
