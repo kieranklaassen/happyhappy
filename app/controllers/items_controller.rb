@@ -1,5 +1,6 @@
 class ItemsController < InertiaController
   include ItemProps
+  include ItemSearchProps
 
   PER_PAGE = 50
   MAX_PAGE = 10_000
@@ -52,20 +53,16 @@ class ItemsController < InertiaController
   # Partial reloads of `smart` (TrufflerChannel pings) compute only that prop.
   def search
     query = ItemsQuery.from_params(params)
-    removed = Array(params[:removed]).map(&:to_s)
-    run_id = params[:run_id].presence
-    FeedSearch.cancel(user: Current.user) unless run_id || partial_reload?
-    result = nil
-    keystroke = -> { result ||= FeedSearch.keystroke(params[:q], user: Current.user, filters: query.filters, suppressed: removed) }
+    FeedSearch.cancel(user: Current.user) unless smart_run_id || partial_reload?
 
     render inertia: "items/index", props: {
-      items: -> { ordered_rows(keystroke.call.records.map(&:id)) },
+      items: -> { search_item_rows(query) },
       filters: query.filters,
       pagination: { page: 1, prev_page: nil, next_page: nil },
       options: -> { feed_options },
       anomalies: [],
-      search: -> { search_props(keystroke.call, removed, run_id) },
-      smart: -> { run_id && smart_props(FeedSearch.find_run(run_id, user: Current.user), query) },
+      search: -> { search_props(query) },
+      smart: -> { smart_props(query) },
       error: nil
     }
   rescue ItemsQuery::InvalidFilter => error
@@ -82,37 +79,6 @@ class ItemsController < InertiaController
       items: [], filters: {}, pagination: { page: 1, prev_page: nil, next_page: nil }, options: feed_options,
       anomalies: [], search: nil, smart: nil, error: "That filter is not valid (#{error.message})."
     }
-  end
-
-  def search_props(result, removed, run_id)
-    {
-      query: params[:q].to_s,
-      chips: result.chips,
-      relaxed_labels: result.relaxed_labels,
-      relaxed_notice: result.relaxed_notice,
-      removed: removed,
-      invite_row: result.invite_row,
-      encoding_status: result.encoding_status,
-      explicit_action: result.explicit_action,
-      run_id: run_id
-    }
-  end
-
-  # Bucket ids load through the feed filters again, so a run can never show
-  # an item the searcher's scope has since dropped.
-  def smart_props(run, query)
-    smart = run.to_h
-    visible = query.call.where(id: smart[:buckets].values.flatten.pluck(:id))
-    rows = item_rows(visible).index_by { |row| row[:id] }
-    buckets = smart[:buckets].transform_values do |entries|
-      entries.filter_map { |entry| rows[entry[:id].to_i]&.merge(score: entry[:score]) }
-    end
-    smart.slice(:run_id, :status, :reserved_slots, :paused, :pending, :collapsed, :no_strong_matches).merge(buckets: buckets)
-  end
-
-  def ordered_rows(ids)
-    rows = item_rows(Item.where(id: ids)).index_by { |row| row[:id] }
-    ids.filter_map { |id| rows[id] }
   end
 
   def feed_options
