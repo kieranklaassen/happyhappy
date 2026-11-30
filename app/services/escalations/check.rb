@@ -28,8 +28,6 @@ module Escalations
 
     private
 
-    # Order matters: the item check rules out a nil product before the trigger's
-    # anger is compared with the product's threshold.
     def escalate?
       item_escalates? && trigger_escalates? && !escalated_since_status_change?
     end
