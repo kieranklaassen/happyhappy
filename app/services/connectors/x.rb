@@ -33,21 +33,33 @@ module Connectors
       return @source.record_error!("X_BEARER_TOKEN is not set") unless @token
       return unless @budget.permit!
 
-      pages = []
-      loop do
-        pages << search(max_results: @budget.affordable_max_results, next_token: pages.last&.dig("meta", "next_token"))
-        break unless pages.last.dig("meta", "next_token") && @budget.permit!
-      end
-      # Pages and posts arrive newest first; oldest first lets a conversation's
-      # root post create its item before the replies.
-      pages.reverse_each { |page| ingest(page) }
-      newest_id = pages.first.dig("meta", "newest_id")
-      @source.update!(since_id: newest_id || @source.since_id, last_error: nil, last_error_at: nil)
+      pages = fetch_pages
+      ingest_oldest_first(pages)
+      store_cursor(pages.first)
     rescue Error, Faraday::Error => error
       @source.record_error!(error)
     end
 
     private
+
+    def fetch_pages
+      pages = [ search(max_results: @budget.affordable_max_results, next_token: nil) ]
+      while (next_token = pages.last.dig("meta", "next_token")) && @budget.permit!
+        pages << search(max_results: @budget.affordable_max_results, next_token: next_token)
+      end
+      pages
+    end
+
+    # Pages and posts arrive newest first; oldest first lets a conversation's
+    # root post create its item before the replies.
+    def ingest_oldest_first(pages)
+      pages.reverse_each { |page| ingest(page) }
+    end
+
+    def store_cursor(newest_page)
+      newest_id = newest_page.dig("meta", "newest_id")
+      @source.update!(since_id: newest_id || @source.since_id, last_error: nil, last_error_at: nil)
+    end
 
     def search(max_results:, next_token:)
       params = SEARCH_FIELDS.merge("query" => @source.selector, "max_results" => max_results,
