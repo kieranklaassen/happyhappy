@@ -76,6 +76,22 @@ class PartialReloadsTest < ActionDispatch::IntegrationTest
     assert_equal full.fetch("options"), partial_reload(only: %w[options]).fetch("options")
   end
 
+  test "the items and the chips of a search share one search, and a Smart reload runs none" do
+    sign_in_as users(:every_ana)
+    search = /item_search_documents/
+    full = matching_queries(search) { get items_path, params: { q: "refund" } }
+    both = matching_queries(search) { partial_reload(only: %w[items search]) }
+
+    get items_path, params: { q: "refund" }
+    one = matching_queries(search) { partial_reload(only: %w[items]) }
+    assert_not_empty one
+    assert_equal one.size, both.size
+    assert_equal one.size, full.size
+
+    get items_path, params: { q: "refund", run_id: "unknown" }
+    assert_empty matching_queries(search) { partial_reload(only: %w[smart]) }
+  end
+
   private
 
   # Repeats the last page request as an Inertia partial reload and returns the props it sent. Unlike the
