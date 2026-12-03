@@ -29,18 +29,24 @@ module Escalations
     private
 
     def escalate?
+      item_escalates? && trigger_escalates? && !escalated_since_status_change?
+    end
+
+    def item_escalates?
       @item.relevant? &&
         @item.class.needing_attention.exists?(id: @item.id) &&
         channel_id.present? &&
         angry?(@item.anger_probability) &&
-        actionable? &&
-        trigger.present? &&
+        actionable?
+    end
+
+    def trigger_escalates?
+      trigger.present? &&
         !trigger.author_team? &&
         !trigger.backfilled? &&
         !off_topic?(trigger) &&
         angry?(trigger.anger_probability) &&
-        trigger.occurred_at >= MAX_MESSAGE_AGE.ago &&
-        !escalated_since_status_change?
+        trigger.occurred_at >= MAX_MESSAGE_AGE.ago
     end
 
     def product
