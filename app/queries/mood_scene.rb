@@ -30,7 +30,7 @@ class MoodScene
   end
 
   def today
-    moods = people.map(&:mood)
+    moods = groups.flat_map { |group| group.people.map(&:mood) }
     tally = counts(moods)
     {
       range: range,
@@ -61,29 +61,30 @@ class MoodScene
   Group = Data.define(:product, :people, :overflow)
 
   def items
-    @items ||= begin
-      scope = Item.relevant.select(ITEM_COLUMNS).includes(:product)
-        .where(last_message_at: (@now - RANGES.fetch(range))..)
-        .recent_first
-        .limit(ITEM_LIMIT)
-      product ? scope.where(product: product) : scope
-    end
+    scope = Item.relevant.select(ITEM_COLUMNS)
+      .where(last_message_at: (@now - RANGES.fetch(range))..)
+      .recent_first
+      .limit(ITEM_LIMIT)
+    product ? scope.where(product: product) : scope
   end
 
-  def people
-    @people ||= items.group_by { |item| [ item.product_id, author_key(item) ] }.map do |(_, key), threads|
+  def people_for(rows, group_product)
+    rows.group_by { |item| author_key(item) }.map do |key, threads|
       latest = threads.first
-      Person.new(item: latest, author: key, threads: threads.size, mood: mood_for(latest))
+      Person.new(item: latest, author: key, threads: threads.size, mood: mood_for(latest, group_product))
     end
   end
 
   def groups
-    @groups ||= people.group_by { |person| person.item.product }
-      .sort_by { |group_product, _| group_product ? [ 0, group_product.name ] : [ 1, "" ] }
-      .map do |group_product, members|
+    @groups ||= begin
+      rows = items.to_a
+      products = Product.where(id: rows.map(&:product_id).uniq.compact).index_by(&:id)
+      rows.group_by { |row| products[row.product_id] }.map do |group_product, product_rows|
+        members = people_for(product_rows, group_product)
         Group.new(product: group_product, people: members,
           overflow: [ members.size - CHARACTERS_PER_PRODUCT, 0 ].max)
-      end
+      end.sort_by { |group| group.product ? [ 0, group.product.name ] : [ 1, "" ] }
+    end
   end
 
   def group_props(group)
@@ -126,9 +127,9 @@ class MoodScene
     }
   end
 
-  def mood_for(item)
+  def mood_for(item, group_product)
     Mood.for(sentiment: item.sentiment, anger: item.anger_probability,
-      sentiment_probability: item.sentiment_probability, furious_at: furious_at(item.product))
+      sentiment_probability: item.sentiment_probability, furious_at: furious_at(group_product))
   end
 
   def furious_at(item_product)
