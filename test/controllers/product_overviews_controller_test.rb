@@ -40,6 +40,28 @@ class ProductOverviewsControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ complaint: 2, praise: 1, question: 1, neutral: 0, relieved: 0, total: 5 }, inertia.props[:totals].symbolize_keys)
   end
 
+  test "counts through the 25-hour local day and includes future arrivals only in totals" do
+    Time.use_zone("America/Los_Angeles") do
+      travel_to Time.zone.local(2026, 11, 3, 12) do
+        @product = Product.create!(name: "Daylight saving")
+        create_item(sentiment: "praise", created_at: Time.utc(2026, 11, 1, 6, 59, 59, 999999))
+        create_item(sentiment: "neutral", created_at: Time.utc(2026, 11, 1, 7))
+        create_item(sentiment: nil, created_at: Time.utc(2026, 11, 2, 7, 59, 59, 999999))
+        create_item(sentiment: "question", created_at: Time.utc(2026, 11, 2, 8))
+        create_item(sentiment: "relieved", created_at: 2.days.from_now)
+
+        get product_overview_path(@product)
+
+        days = inertia.props[:days].index_by { |day| day[:date] }
+        assert_equal 1, days.fetch("2026-10-31")[:praise]
+        assert_equal [ 1, 2 ], days.fetch("2026-11-01").values_at(:neutral, :total)
+        assert_equal 1, days.fetch("2026-11-02")[:question]
+        assert_equal 4, days.values.sum { |day| day[:total] }
+        assert_equal [ 1, 5 ], inertia.props[:totals].values_at(:relieved, :total)
+      end
+    end
+  end
+
   test "lists notable complaints by anger and praise by praise probability" do
     calm = create_item(sentiment: "complaint", anger_probability: 0.2)
     create_item(sentiment: "praise", sentiment_probability: 0.99, author_handle: "fan")

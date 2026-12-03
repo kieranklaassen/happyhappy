@@ -9,12 +9,12 @@ class ProductOverviewsController < InertiaController
     product = Product.find_by(slug: params[:product_id]) || Product.find(params[:product_id])
     first_day = (DAYS - 1).days.ago.to_date
     items = product.items.relevant.where(created_at: first_day.beginning_of_day..)
-    arrivals = items.pluck(:created_at, :sentiment)
+    days, totals = arrival_counts(items, first_day..Date.current)
 
     render inertia: "products/overview", props: {
       product: product_props(product),
-      days: daily_counts(arrivals, first_day),
-      totals: sentiment_counts(arrivals.map(&:last)),
+      days: days,
+      totals: totals,
       notable_complaints: item_rows(items.complaint.order(anger_probability: :desc, id: :desc).limit(NOTABLE_LIMIT)),
       notable_praise: item_rows(items.praise.order(sentiment_probability: :desc, id: :desc).limit(NOTABLE_LIMIT)),
       products: Product.ordered.map { |other| product_props(other) },
@@ -25,18 +25,31 @@ class ProductOverviewsController < InertiaController
 
   private
 
-  def daily_counts(arrivals, first_day)
-    by_day = arrivals.group_by { |created_at, _| created_at.in_time_zone.to_date }
+  def arrival_counts(items, dates)
+    empty_counts = Item.sentiments.values.index_with(0).merge("total" => 0)
+    totals = empty_counts.dup
+    days = dates.map(&:iso8601).index_with { |date| { date: date }.merge(empty_counts) }
 
-    (first_day..Date.current).map do |day|
-      sentiments = by_day.fetch(day, []).map(&:last)
-      { date: day.iso8601, **sentiment_counts(sentiments) }
+    items.group(local_arrival_date(dates), :sentiment).count.each do |(date, sentiment), count|
+      [ totals, days[date] ].compact.each do |counts|
+        counts["total"] += count
+        counts[sentiment] += count if sentiment
+      end
     end
+    [ days.values, totals ]
   end
 
-  def sentiment_counts(sentiments)
-    tally = sentiments.tally
-    Item.sentiments.values.to_h { |sentiment| [ sentiment.to_sym, tally.fetch(sentiment, 0) ] }
-      .merge(total: sentiments.size)
+  def local_arrival_date(dates)
+    # Past this UTC midnight, every local date is beyond the chart. Keep those rows in totals.
+    cutoff = (dates.last + 2).to_time(:utc)
+    start = dates.first.beginning_of_day
+    transitions = Time.zone.tzinfo.transitions_up_to(cutoff, start)
+    offset = transitions.reduce(start.utc_offset) do |earlier_offset, transition|
+      Arel::Nodes::Case.new.when(Item.arel_table[:created_at].gteq(transition.at.to_time))
+        .then(transition.offset.observed_utc_offset).else(earlier_offset)
+    end
+
+    # SQLite rounds fractional seconds in date(); discard them before applying the zone offset.
+    Arel.sql("CASE WHEN created_at < ? THEN date(substr(created_at, 1, 19), (?) || ' seconds') END", cutoff, offset)
   end
 end
